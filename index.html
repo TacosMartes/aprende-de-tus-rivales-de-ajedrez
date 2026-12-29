@@ -88,6 +88,7 @@
       <li><b>🎓 Modo Aprender:</b> pulsa «Aprender» en un rival y entrena contra él sin partida real: el bot juega como si fuera ese rival (imita su apertura y sus respuestas habituales) y tú mueves tus piezas. En tu turno te marca en el tablero la jugada recomendada (casilla verde → casilla amarilla) y te explica por qué; puedes seguirla o mover otra cosa. El entrenamiento no se guarda como partida del rival.</li>
       <li>El bot aprende la <b>apertura/entrada principal</b> de cada rival (con blancas y con negras): la verás en su ficha y al empezar la partida, se actualiza sola con cada partida que guardes, y el bot la anticipa preparando la respuesta que mejor te ha ido contra ella.</li>
       <li>Al <b>coronar</b> un peón, la web te pregunta a qué pieza corona (reina, torre, alfil o caballo). Coronar es la jugada: después pasa el turno al otro, sin movimiento extra.</li>
+      <li>El bot <b>no se queda en bucle</b>: evita repetir posiciones ya vistas en la partida y deshacer su jugada anterior, y busca progresar (recortar el espacio del rey rival, acercar tu rey en los finales, avanzar peones pasados). En un final de dama contra rey te enseña a encerrarle y dar mate.</li>
     </ol>
     <p class="pequeno" id="estado-sesion"></p>
     <button id="cerrar-sesion" class="secundario" hidden>Cerrar sesión</button>
@@ -151,6 +152,7 @@ const VALOR={peon:1,caballo:3,alfil:3,torre:5,dama:9,rey:100};
 let tokenGoogle=localStorage.getItem("ajedrez-token")||"";
 let rivales=[],rivalActivo=null,partidasRival=[];
 let tablero=[],turno="blancas",seleccion=null,historial=[],enroque={},alPaso=null;
+let posicionesVistas=[]; // posiciones de esta partida, para no entrar en bucle repitiendo
 let botPensando=false,reproduciendo=false;
 let miColor=null; // se elige al empezar cada partida; sin elección no se juega
 let modoAprender=false; // entrenamiento: el bot imita al rival y tú mueves tus piezas
@@ -343,6 +345,7 @@ function posicionInicial(){
     tablero[1][c]={pieza:"peon",color:"negras"};tablero[6][c]={pieza:"peon",color:"blancas"}});
   turno="blancas";seleccion=null;historial=[];
   enroque={blancas:{corto:true,largo:true},negras:{corto:true,largo:true}};alPaso=null;
+  posicionesVistas=[clavePosicion(tablero,turno)];
 }
 const dentro=(f,c)=>f>=0&&f<8&&c>=0&&c<8;
 function movimientosPieza(t,f,c,ignorarJaque=false){
@@ -404,9 +407,33 @@ function aplicarEnCopia(t,m){
   return copia;
 }
 function atacada(t,f,c,porColor){
-  for(let ff=0;ff<8;ff++)for(let cc=0;cc<8;cc++)
-    if(t[ff][cc]?.color===porColor&&movimientosPieza(t,ff,cc,true).some(m=>m.a[0]===f&&m.a[1]===c))
-      return true;
+  // Detección directa de ataques (rápida: la búsqueda en finales la usa
+  // miles de veces): saltos de caballo/rey, peones y rayos deslizantes.
+  for(const[df,dc]of[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]])
+    if(dentro(f+df,c+dc)&&t[f+df][c+dc]?.color===porColor&&t[f+df][c+dc].pieza==="caballo")return true;
+  for(let df=-1;df<=1;df++)for(let dc=-1;dc<=1;dc++){
+    if(!df&&!dc)continue;
+    if(dentro(f+df,c+dc)&&t[f+df][c+dc]?.color===porColor&&t[f+df][c+dc].pieza==="rey")return true;
+  }
+  const filaPeon=porColor==="blancas"?f+1:f-1; // el peón ataca hacia adelante
+  for(const dc of[-1,1])
+    if(dentro(filaPeon,c+dc)&&t[filaPeon][c+dc]?.color===porColor&&t[filaPeon][c+dc].pieza==="peon")return true;
+  for(const[df,dc]of[[-1,-1],[-1,1],[1,-1],[1,1]]){
+    let nf=f+df,nc=c+dc;
+    while(dentro(nf,nc)){
+      const p=t[nf][nc];
+      if(p){if(p.color===porColor&&(p.pieza==="alfil"||p.pieza==="dama"))return true;break}
+      nf+=df;nc+=dc;
+    }
+  }
+  for(const[df,dc]of[[-1,0],[1,0],[0,-1],[0,1]]){
+    let nf=f+df,nc=c+dc;
+    while(dentro(nf,nc)){
+      const p=t[nf][nc];
+      if(p){if(p.color===porColor&&(p.pieza==="torre"||p.pieza==="dama"))return true;break}
+      nf+=df;nc+=dc;
+    }
+  }
   return false;
 }
 function enJaque(t,color){
@@ -435,6 +462,75 @@ function materialEn(t,color){
     total+=p.color===color?VALOR[p.pieza]:-VALOR[p.pieza];
   return total;
 }
+// Clave de una posición (piezas + a quién le toca) para detectar que una
+// jugada repite una posición ya vista en esta partida y entraría en bucle
+// (p. ej. jaques con la dama adelante/atrás mientras el rey rival oscila).
+function clavePosicion(t,turnoDe){
+  let clave=turnoDe[0];
+  for(let f=0;f<8;f++)for(let c=0;c<8;c++){
+    const p=t[f][c];
+    if(p)clave+=p.color[0]+p.pieza[0]+p.pieza[1]+f+c;
+  }
+  return clave;
+}
+function buscarRey(t,color){
+  for(let f=0;f<8;f++)for(let c=0;c<8;c++)
+    if(t[f][c]?.pieza==="rey"&&t[f][c].color===color)return[f,c];
+  return null;
+}
+// Progreso posicional: en finales con ventaja, acercar el rey, empujar al
+// rey rival al borde/esquina y recortarle las escapadas acerca el mate;
+// avanzar un peón pasado y meter otra pieza en el ataque también progresa
+// en vez de repetir jaques con la misma pieza.
+function progresoPosicional(copia,m,pieza,respuestas,jaque){
+  const colorRival=miColor==="blancas"?"negras":"blancas";
+  let puntos=0;const motivos=[];
+  const reyMio=buscarRey(copia,miColor),reyRival=buscarRey(copia,colorRival);
+  let materialTotal=0;
+  for(const fila of copia)for(const p of fila)
+    if(p&&p.pieza!=="rey")materialTotal+=VALOR[p.pieza];
+  const ventaja=materialEn(copia,miColor);
+  const esFinal=materialTotal<=24;
+  if(reyMio&&reyRival&&esFinal&&ventaja>0){
+    const distancia=Math.max(Math.abs(reyMio[0]-reyRival[0]),Math.abs(reyMio[1]-reyRival[1]));
+    puntos+=(7-distancia)*4; // rey cerca ayuda a dar mate en el final
+    if(pieza==="rey")motivos.push("acerca tu rey para ayudar en el mate");
+    const borde=Math.min(reyRival[0],7-reyRival[0],reyRival[1],7-reyRival[1]);
+    puntos+=(3-borde)*5; // rey rival hacia el borde…
+    if(borde===0&&(reyRival[0]===0||reyRival[0]===7)&&(reyRival[1]===0||reyRival[1]===7))
+      puntos+=6; // …y mejor aún en la esquina
+    if(respuestas.length)puntos+=Math.max(0,10-respuestas.length)*2; // menos escapadas
+    if(respuestas.length){
+      const area=areaReyRival(copia);
+      puntos+=(64-area); // encerrarle en una zona pequeña del tablero
+      if(area<=20)motivos.push("recorta el espacio de su rey y le encierra");
+    }
+    if(jaque&&respuestas.length&&respuestas.length<=4){
+      puntos+=10;motivos.push("da jaque y recorta las escapadas de su rey");
+    }else if(borde===0&&pieza!=="rey")
+      motivos.push("empuja a su rey contra el borde para preparar el mate");
+  }
+  if(pieza==="peon"&&!m.promocion){
+    const dir=miColor==="blancas"?-1:1;
+    let pasado=true;
+    for(let f=m.a[0]+dir;f>=0&&f<8&&pasado;f+=dir)
+      for(const dc of[-1,0,1]){
+        const c=m.a[1]+dc;
+        if(c>=0&&c<8&&copia[f][c]?.pieza==="peon"&&copia[f][c].color===colorRival)pasado=false;
+      }
+    if(pasado){
+      const avance=miColor==="blancas"?6-m.a[0]:m.a[0]-1;
+      if(avance>0){puntos+=Math.min(avance*3,12);motivos.push("avanza tu peón pasado hacia coronar")}
+    }
+  }
+  if(reyRival&&pieza!=="dama"&&pieza!=="rey"&&pieza!=="peon"){
+    // ¿La pieza que se mueve ataca ahora al rey rival o a sus escapadas?
+    const atacaZona=movimientosPieza(copia,m.a[0],m.a[1],true)
+      .some(x=>Math.abs(x.a[0]-reyRival[0])<=1&&Math.abs(x.a[1]-reyRival[1])<=1);
+    if(atacaZona){puntos+=8;motivos.push("mete otra pieza en el ataque en vez de repetir con la misma")}
+  }
+  return {puntos,motivos};
+}
 // Movimientos legales en una posición hipotética (para mirar la respuesta
 // inmediata del rival sin tocar la partida real).
 function movimientosLegalesEn(t,color,estado){
@@ -460,6 +556,107 @@ function estadoTrasMovimiento(m){
     if(m.a[1]===7)copiaEnroque[capturada.color].corto=false;
   }
   return {alPaso:m.doble?[(m.de[0]+m.a[0])/2,m.de[1]]:null,enroque:copiaEnroque};
+}
+
+/* ---------- Búsqueda en finales con pocas piezas ---------- */
+// Con dama/torre contra rey (y finales parecidos) mirar solo la respuesta
+// inmediata no basta: el bot repetía jaques sin acercar el mate. Aquí se
+// buscan varias jugadas por delante (minimax) valorando material, rey
+// rival hacia el borde, reyes cerca y escapadas del rey rival; repetir
+// una posición en la búsqueda se valora como tablas (malo si vas ganando).
+function estadoTrasEn(t,m,estado){
+  const pieza=t[m.de[0]][m.de[1]],capturada=t[m.a[0]][m.a[1]];
+  let enroqueNuevo=estado.enroque;
+  if(pieza?.pieza==="rey"||pieza?.pieza==="torre"||capturada?.pieza==="torre"){
+    enroqueNuevo={blancas:{...estado.enroque.blancas},negras:{...estado.enroque.negras}};
+    if(pieza?.pieza==="rey")enroqueNuevo[pieza.color]={corto:false,largo:false};
+    if(pieza?.pieza==="torre"){
+      if(m.de[1]===0)enroqueNuevo[pieza.color].largo=false;
+      if(m.de[1]===7)enroqueNuevo[pieza.color].corto=false;
+    }
+    if(capturada?.pieza==="torre"){
+      if(m.a[1]===0)enroqueNuevo[capturada.color].largo=false;
+      if(m.a[1]===7)enroqueNuevo[capturada.color].corto=false;
+    }
+  }
+  return {alPaso:m.doble?[(m.de[0]+m.a[0])/2,m.de[1]]:null,enroque:enroqueNuevo};
+}
+// Casillas a las que el rey rival puede llegar sin cruzar casillas
+// atacadas por tus piezas: cuanto menor el área, más encerrado está y
+// más cerca el mate (la dama recorta el tablero en vez de dar jaques
+// adelante/atrás).
+function areaReyRival(t){
+  const colorRival=miColor==="blancas"?"negras":"blancas";
+  const rey=buscarRey(t,colorRival);
+  if(!rey)return 64;
+  const vistos=new Set([rey[0]*8+rey[1]]),cola=[rey];
+  while(cola.length){
+    const[f,c]=cola.pop();
+    for(let df=-1;df<=1;df++)for(let dc=-1;dc<=1;dc++){
+      const nf=f+df,nc=c+dc;
+      if(!dentro(nf,nc)||vistos.has(nf*8+nc))continue;
+      const p=t[nf][nc];
+      if(p&&(p.color===miColor||p.pieza!=="rey"))continue;
+      if(atacada(t,nf,nc,miColor))continue;
+      vistos.add(nf*8+nc);cola.push([nf,nc]);
+    }
+  }
+  return vistos.size;
+}
+function evaluarFinal(t){
+  const colorRival=miColor==="blancas"?"negras":"blancas";
+  let puntos=materialEn(t,miColor)*10;
+  const reyMio=buscarRey(t,miColor),reyRival=buscarRey(t,colorRival);
+  if(reyMio&&reyRival){
+    const distancia=Math.max(Math.abs(reyMio[0]-reyRival[0]),Math.abs(reyMio[1]-reyRival[1]));
+    puntos+=(7-distancia)*10;
+    const borde=Math.min(reyRival[0],7-reyRival[0],reyRival[1],7-reyRival[1]);
+    puntos+=(3-borde)*12;
+    if(borde===0&&(reyRival[0]===0||reyRival[0]===7)&&(reyRival[1]===0||reyRival[1]===7))puntos+=8;
+    // Escapadas del rey rival: cuantas menos, más cerca el mate.
+    puntos-=movimientosPieza(t,reyRival[0],reyRival[1]).length*4;
+    puntos-=areaReyRival(t)*2; // encerrarle recortando su espacio
+  }
+  return puntos;
+}
+function minimaxFinal(t,turnoDe,profundidad,alfa,beta,estado,camino,ply,cache){
+  const legales=movimientosLegalesEn(t,turnoDe,estado);
+  if(!legales.length){
+    if(enJaque(t,turnoDe))return turnoDe===miColor?-10000+ply*100:10000-ply*100;
+    return -400; // ahogado: tablas yendo ganando, a evitar
+  }
+  if(profundidad<=0)return evaluarFinal(t);
+  const claveCache=clavePosicion(t,turnoDe)+"|"+profundidad;
+  if(cache.has(claveCache))return cache.get(claveCache);
+  const alfaOriginal=alfa,betaOriginal=beta;
+  const otro=turnoDe==="blancas"?"negras":"blancas";
+  // Capturas y jaques primero: poda mucho mejor buscando el mate.
+  const ordenadas=legales.map(m=>{
+    const copia=aplicarEnCopia(t,m);
+    return {m,copia,orden:(m.captura?VALOR[m.captura]*10:0)+(enJaque(copia,otro)?50:0)};
+  }).sort((a,b)=>b.orden-a.orden);
+  let mejor=turnoDe===miColor?-Infinity:Infinity;
+  for(const{m,copia}of ordenadas){
+    const clave=clavePosicion(copia,otro);
+    let valor;
+    if(camino.has(clave))valor=-150;
+    else{
+      camino.add(clave);
+      valor=minimaxFinal(copia,otro,profundidad-1,alfa,beta,estadoTrasEn(t,m,estado),
+        camino,ply+1,cache);
+      camino.delete(clave);
+    }
+    if(turnoDe===miColor){
+      if(valor>mejor)mejor=valor;
+      if(mejor>alfa)alfa=mejor;
+    }else{
+      if(valor<mejor)mejor=valor;
+      if(mejor<beta)beta=mejor;
+    }
+    if(alfa>=beta)break;
+  }
+  if(mejor>alfaOriginal&&mejor<betaOriginal)cache.set(claveCache,mejor);
+  return mejor;
 }
 
 /* ---------- Consejo del bot: aprende de las partidas de este rival ---------- */
@@ -521,6 +718,25 @@ function mejorMovimientoMio(){
     }
   }
   const materialAntes=materialEn(tablero,miColor);
+  // Anti-bucle: posiciones ya vistas en esta partida y tu última jugada,
+  // para no recomendar repetir posición ni deshacer tu jugada anterior
+  // (la dama de un sitio a otro mientras su rey oscila).
+  const claveActual=clavePosicion(tablero,turno);
+  const vistas=posicionesVistas[posicionesVistas.length-1]===claveActual
+    ?posicionesVistas:[claveActual];
+  const conteoPosiciones={};
+  for(const clavePos of vistas)conteoPosiciones[clavePos]=(conteoPosiciones[clavePos]||0)+1;
+  const ultimaJugadaMia=[...historial].reverse().find(h=>h.color===miColor)||null;
+  // En finales con pocas piezas y ventaja, buscar varias jugadas por
+  // delante para encontrar la red de mate en vez de repetir jaques.
+  const piezasTotales=tablero.flat().filter(Boolean).length;
+  const buscarFinal=piezasTotales<=7&&materialAntes>0;
+  const profundidadFinal=piezasTotales<=4?4:3;
+  const cacheFinal=new Map();
+  let alfaRaiz=-Infinity; // poda en la raíz: no buscar a fondo lo que ya pierde
+  if(buscarFinal)legales.sort((a,b)=>
+    ((b.captura?VALOR[b.captura]*10:0)+(enJaque(aplicarEnCopia(tablero,b),colorRival)?50:0))
+    -((a.captura?VALOR[a.captura]*10:0)+(enJaque(aplicarEnCopia(tablero,a),colorRival)?50:0)));
   let mejor=null;
   for(const m of legales){
     const pieza=tablero[m.de[0]][m.de[1]].pieza;
@@ -531,7 +747,9 @@ function mejorMovimientoMio(){
     const respuestas=movimientosLegalesEn(copia,colorRival,estado);
     let puntos;
     if(!respuestas.length){
-      if(enJaque(copia,colorRival)){puntos=1000;motivos.push("es jaque mate")}
+      // Mate en 1 por encima de cualquier mate buscado en más jugadas,
+      // para no ir aplazándolo turno tras turno.
+      if(enJaque(copia,colorRival)){puntos=20000;motivos.push("es jaque mate")}
       else{puntos=-60;motivos.push("ojo: deja al rival ahogado (tablas)")}
     }else{
       // Mira la respuesta inmediata del rival y quédate con el peor caso:
@@ -546,8 +764,16 @@ function mejorMovimientoMio(){
           mateEnContra=true;
         if(valor<peor)peor=valor;
       }
-      puntos=mateEnContra?-1000:peor;
+      puntos=mateEnContra?-20000:peor;
       if(mateEnContra)motivos.push("ojo: permite jaque mate en la siguiente");
+      if(buscarFinal&&!mateEnContra){
+        // Margen de 200 para los bonos/penalizaciones que se suman después.
+        puntos=minimaxFinal(copia,colorRival,profundidadFinal-1,
+          alfaRaiz===-Infinity?-Infinity:alfaRaiz-200,Infinity,
+          estado,new Set(vistas),1,cacheFinal);
+        if(puntos>alfaRaiz)alfaRaiz=puntos;
+        if(puntos>9000)motivos.push("prepara el jaque mate en pocas jugadas");
+      }
     }
     if(m.captura)motivos.push("captura "+m.captura);
     if(m.promocion){
@@ -556,7 +782,12 @@ function mejorMovimientoMio(){
       puntos-=(VALOR[m.promocion]-3)*8;
       motivos.push("corona a "+m.promocion);
     }
-    if(enJaque(copia,colorRival)&&respuestas.length){puntos+=15;motivos.push("da jaque")}
+    const jaque=respuestas.length>0&&enJaque(copia,colorRival);
+    if(jaque){
+      // Un jaque que apenas recorta escapadas vale menos: repetirlo es
+      // lo que metía la partida en bucle.
+      puntos+=respuestas.length<=4?15:6;motivos.push("da jaque");
+    }
     if(m.a[0]>=3&&m.a[0]<=4&&m.a[1]>=3&&m.a[1]<=4){puntos+=4;motivos.push("controla el centro")}
     if((pieza==="caballo"||pieza==="alfil")&&historial.length<12){puntos+=3;motivos.push("desarrolla una pieza")}
     if(m.enroque){puntos+=8;motivos.push("enroca y protege tu rey")}
@@ -578,6 +809,31 @@ function mejorMovimientoMio(){
     const frec=frecuenciaMia[nombreCasilla(m.de[0],m.de[1])+"-"+nombreCasilla(m.a[0],m.a[1])]||0;
     if(frec>0){puntos+=Math.min(frec,6)*4;motivos.push("es una jugada que te ha funcionado contra este rival")}
     else if(frec<0)puntos+=Math.max(frec,-6)*4;
+    // Progreso: acercar el mate en finales, peón pasado, otra pieza al
+    // ataque… en vez de repetir jaques con la misma pieza.
+    const progreso=progresoPosicional(copia,m,pieza,respuestas,jaque);
+    // En la búsqueda final ese progreso ya está dentro de la evaluación.
+    if(!buscarFinal)puntos+=progreso.puntos;
+    motivos.push(...progreso.motivos);
+    // Anti-bucle: penaliza fuerte repetir una posición ya vista o
+    // deshacer tu jugada anterior con la misma pieza, salvo mate (una
+    // captura clara no puede repetir la posición: falta la pieza comida).
+    // El tope evita que prefiera regalar la dama antes que repetir si
+    // repetir es la única forma de salvarla.
+    const esMate=!respuestas.length&&enJaque(copia,colorRival);
+    if(!esMate){
+      const repeticiones=conteoPosiciones[clavePosicion(copia,colorRival)]||0;
+      const deshace=ultimaJugadaMia&&!m.captura
+        &&nombreCasilla(m.de[0],m.de[1])===ultimaJugadaMia.a
+        &&nombreCasilla(m.a[0],m.a[1])===ultimaJugadaMia.de;
+      const castigo=Math.min(85,repeticiones*60+(deshace?50:0));
+      if(castigo){
+        puntos-=castigo;
+        motivos.push(repeticiones
+          ?"ojo: repite una posición ya vista en esta partida, mejor buscar otra jugada que progrese"
+          :"ojo: deshace tu jugada anterior y entraría en bucle, mejor otra jugada");
+      }
+    }
     // Sin variedad aleatoria: ante varias jugadas buenas, la más segura
     // (desempate determinista por notación).
     if(!mejor||puntos>mejor.puntos||(puntos===mejor.puntos&&nota<mejor.nota))
@@ -822,6 +1078,7 @@ function hacerMovimiento(m){
   alPaso=m.doble?[(m.de[0]+m.a[0])/2,m.de[1]]:null;
   tablero=aplicarEnCopia(tablero,m);
   turno=turno==="blancas"?"negras":"blancas";seleccion=null;
+  posicionesVistas.push(clavePosicion(tablero,turno));
   dibujar();
   quizasMueveBot();
 }
