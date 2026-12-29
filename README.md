@@ -57,6 +57,14 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
    opciones grandes y, al girarlo, tablero y consejo lado a lado;
    en ordenador, tablero y panel lado a lado. El motor piensa con
    menos presupuesto de tiempo en móvil para no bloquear la pantalla.
+9. El tablero tiene el **estilo de la captura que envió Ian** en los
+   dos dispositivos: fondo oscuro azulado, esquinas redondeadas,
+   casillas en dos tonos de azul grisáceo y piezas de dibujo animado
+   redondeadas con sombra (bando claro casi blanco azulado y bando
+   oscuro azul grisáceo con contorno claro), dibujadas como SVG
+   propios en el código, sin imágenes externas. Las coordenadas
+   a–h/1–8 y los resaltados (destinos, recomendación verde→amarilla
+   de Aprender) se mantienen legibles sobre el nuevo tablero.
 
 ## Tecnología
 
