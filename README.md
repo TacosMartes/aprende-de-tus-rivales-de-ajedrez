@@ -1,0 +1,58 @@
+# Aprende de tus rivales en ajedrez ♟️
+
+Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
+
+1. Creas el perfil de tu rival y escribes cómo juega.
+2. Eliges contra qué rival vas a jugar y de qué color juegas tú.
+3. Durante la partida real, mueves en el tablero **todas** las piezas
+   (las tuyas y las de tu rival), así el bot sabe qué pieza mueve cada uno.
+4. Al terminar guardas el resultado: la partida queda guardada en ese rival.
+5. En las siguientes partidas el bot aprende de las partidas guardadas de
+   ese rival (sus aperturas, las piezas que más mueve, qué suele responder
+   en cada posición y qué respuestas ya te hicieron ganar o perder) y te
+   sugiere el movimiento para vencerle, marcando la casilla en amarillo.
+
+## Tecnología
+
+- **Python** (solo biblioteca estándar) como lenguaje principal: `app.py`
+- **SQLite** como base de datos (`ajedrez.db`): tablas `usuarios`,
+  `rivales` y `partidas`, relacionadas por el rival y por la cuenta.
+- **HTML/CSS/JavaScript** para el tablero (`index.html`), con movimientos
+  legales, jaque, enroque, captura al paso y coronación automática a dama.
+
+## Ejecutarlo en tu ordenador
+
+```bash
+python3 app.py
+```
+
+Y abre http://localhost:8000
+
+Sin configurar nada más funciona en **modo local**: tus rivales y partidas
+se guardan en el archivo `ajedrez.db` de esta carpeta.
+
+## Inicio de sesión con Google (varios dispositivos)
+
+Para que tus rivales queden guardados en tu cuenta de Google y puedas
+usarlos desde el móvil y el ordenador:
+
+1. Crea un cliente OAuth web en Google Cloud Console
+   (https://console.cloud.google.com/apis/credentials) y pon como origen
+   autorizado la dirección de tu web (por ejemplo
+   `https://tu-web.vercel.app` y, para probar en local,
+   `http://localhost:8000`).
+2. Pon el ID de ese cliente en la variable de entorno `GOOGLE_CLIENT_ID`
+   (en Vercel: Settings → Environment Variables) y vuelve a desplegar.
+3. La web lo lee desde `/api/config` y muestra el botón de Google.
+   Cada rival y partida queda ligado a tu cuenta.
+
+## Publicarla en Vercel
+
+Importa este repositorio en Vercel (https://vercel.com/new) y despliega.
+`vercel.json` y `api/index.py` ya están preparados.
+
+⚠️ **Aviso honesto:** en Vercel el disco es temporal, así que la base de
+datos SQLite vive en `/tmp` y los rivales/partidas guardados allí pueden
+perderse entre despliegues o reinicios. En local con `python3 app.py`
+sí se guardan de forma permanente. Para permanencia total en internet
+haría falta conectar una base de datos externa.
