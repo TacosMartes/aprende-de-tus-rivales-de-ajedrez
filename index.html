@@ -30,9 +30,26 @@
   #historial{max-height:180px;overflow:auto;background:#171a21;border-radius:10px;padding:10px}
   #consejo{background:#2e3a24;border:1px solid #7aa653;border-radius:12px;padding:12px;white-space:pre-line}
   .pequeno{color:#b9c0d4;font-size:.9rem}
+  #pantalla-login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
+  #pantalla-login[hidden]{display:none}
+  .ventana-login{background:#242936;border-radius:16px;padding:28px 24px;max-width:420px;width:100%;
+    text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.45)}
+  .ventana-login h1{font-size:1.4rem;margin:0 0 10px}
+  #zona-google{display:flex;justify-content:center;margin:18px 0 6px;min-height:44px}
 </style>
 </head>
 <body>
+<div id="pantalla-login">
+  <div class="ventana-login">
+    <h1>♟️ Aprende de tus rivales en ajedrez</h1>
+    <p>Para entrar tienes que iniciar sesión con Google sí o sí.
+       Sin sesión no puedes usar la web: tus rivales y partidas quedan
+       guardados en tu cuenta, en cualquier dispositivo.</p>
+    <div id="zona-google"></div>
+    <p class="pequeno" id="estado-login">Cargando el inicio de sesión…</p>
+  </div>
+</div>
+<div id="app" hidden>
 <header><h1>♟️ Aprende de tus rivales en ajedrez</h1></header>
 <main>
   <section>
@@ -44,8 +61,8 @@
       <li>Al terminar, guarda el resultado. La partida queda guardada en ese rival.</li>
       <li>En las siguientes partidas, el bot aprende de lo guardado y te sugiere movimientos para vencer a esa persona.</li>
     </ol>
-    <div id="zona-google" class="fila"></div>
     <p class="pequeno" id="estado-sesion"></p>
+    <button id="cerrar-sesion" class="secundario" hidden>Cerrar sesión</button>
   </section>
 
   <section>
@@ -79,6 +96,7 @@
     <p class="pequeno" id="resumen-rival"></p>
   </section>
 </main>
+</div>
 
 <script>
 "use strict";
@@ -93,38 +111,74 @@ function cabeceras(){return tokenGoogle?{"Authorization":"Bearer "+tokenGoogle,"
 async function api(ruta,opciones={}){
   const r=await fetch(ruta,{...opciones,headers:cabeceras()});
   const datos=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(datos.error||("Error "+r.status));
+  if(!r.ok){const e=new Error(datos.error||("Error "+r.status));e.status=r.status;throw e}
   return datos;
 }
 const $=id=>document.getElementById(id);
 const nombreCasilla=(f,c)=>"abcdefgh"[c]+(8-f);
 
-/* ---------- Inicio de sesión con Google ---------- */
-async function iniciarGoogle(){
-  try{
-    const cfg=await api("/api/config");
-    if(!cfg.google_client_id){
-      $("estado-sesion").textContent="Modo local: el inicio de sesión con Google aún no está configurado en el servidor (falta GOOGLE_CLIENT_ID). Tus rivales se guardan en esta web.";
-      return;
-    }
-    const esperar=setInterval(()=>{
-      if(!window.google?.accounts?.id) return;
-      clearInterval(esperar);
-      google.accounts.id.initialize({client_id:cfg.google_client_id,callback:res=>{
-        tokenGoogle=res.credential;localStorage.setItem("ajedrez-token",tokenGoogle);
-        $("estado-sesion").textContent="✅ Sesión iniciada con Google: tus rivales quedan guardados en tu cuenta, en cualquier dispositivo.";
-        cargarRivales();
-      }});
-      google.accounts.id.renderButton($("zona-google"),{theme:"filled_blue",size:"large",text:"signin_with"});
-      if(tokenGoogle) $("estado-sesion").textContent="✅ Sesión de Google guardada en este dispositivo.";
-      else $("estado-sesion").textContent="Inicia sesión con Google para tener tus rivales en todos tus dispositivos.";
-    },200);
-  }catch(e){$("estado-sesion").textContent="No se pudo cargar la configuración."}
+/* ---------- Inicio de sesión con Google (obligatorio) ---------- */
+const esLocal=["localhost","127.0.0.1",""].includes(location.hostname);
+function mostrarLogin(mensaje){
+  $("app").hidden=true;$("pantalla-login").hidden=false;
+  if(mensaje) $("estado-login").textContent=mensaje;
 }
+async function entrarApp(mensaje){
+  $("pantalla-login").hidden=true;$("app").hidden=false;
+  $("estado-sesion").textContent=mensaje;
+  $("cerrar-sesion").hidden=!tokenGoogle;
+  await cargarRivales();
+}
+async function iniciarGoogle(){
+  mostrarLogin("Cargando el inicio de sesión…");
+  let cfg;
+  try{cfg=await api("/api/config")}
+  catch(e){mostrarLogin("⚠️ No se pudo cargar la configuración. Recarga la página.");return}
+  if(!cfg.google_client_id){
+    if(esLocal){
+      // Solo en tu ordenador (python3 app.py sin GOOGLE_CLIENT_ID):
+      // modo local de un usuario para poder probarlo.
+      await entrarApp("Modo local: estás en tu ordenador sin GOOGLE_CLIENT_ID. En la web publicada el inicio de sesión con Google es obligatorio.");
+    }else{
+      mostrarLogin("⚠️ Falta configurar el inicio de sesión con Google en el servidor (variable GOOGLE_CLIENT_ID). Hasta que esté configurado no se puede entrar.");
+    }
+    return;
+  }
+  const esperar=setInterval(()=>{
+    if(!window.google?.accounts?.id) return;
+    clearInterval(esperar);
+    google.accounts.id.initialize({client_id:cfg.google_client_id,callback:async res=>{
+      tokenGoogle=res.credential;localStorage.setItem("ajedrez-token",tokenGoogle);
+      await entrarApp("✅ Sesión iniciada con Google: tus rivales quedan guardados en tu cuenta, en cualquier dispositivo.");
+    }});
+    google.accounts.id.renderButton($("zona-google"),{theme:"filled_blue",size:"large",text:"signin_with"});
+    if(tokenGoogle){
+      // Sesión guardada: se comprueba contra la API antes de entrar.
+      mostrarLogin("Comprobando tu sesión de Google…");
+      cargarRivales().then(ok=>{
+        if(ok) entrarApp("✅ Sesión iniciada con Google: tus rivales quedan guardados en tu cuenta, en cualquier dispositivo.");
+        else mostrarLogin("Tu sesión ha caducado. Inicia sesión con Google para entrar.");
+      });
+    }else{
+      mostrarLogin("Inicia sesión con Google para entrar.");
+    }
+  },200);
+}
+$("cerrar-sesion").onclick=()=>{
+  tokenGoogle="";localStorage.removeItem("ajedrez-token");
+  if(window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
+  mostrarLogin("Sesión cerrada. Inicia sesión con Google para entrar.");
+};
 
 /* ---------- Rivales ---------- */
 async function cargarRivales(){
-  try{rivales=await api("/api/rivales")}catch(e){rivales=[];$("estado-sesion").textContent="⚠️ "+e.message}
+  try{rivales=await api("/api/rivales")}
+  catch(e){
+    rivales=[];
+    if(e.status===401){tokenGoogle="";localStorage.removeItem("ajedrez-token");
+      mostrarLogin("Tu sesión ha caducado. Inicia sesión con Google para entrar.");return false}
+    $("estado-sesion").textContent="⚠️ "+e.message;return false;
+  }
   const lista=$("lista-rivales");lista.innerHTML=rivales.length?"":"<p class='pequeno'>Aún no tienes rivales. Crea el primero arriba.</p>";
   for(const r of rivales){
     const div=document.createElement("div");div.className="rival"+(rivalActivo?.id===r.id?" activo":"");
@@ -140,6 +194,7 @@ async function cargarRivales(){
       cargarRivales();}};
     fila.append(jugar,borrar);div.append(fila);lista.append(div);
   }
+  return true;
 }
 $("crear-rival").onclick=async()=>{
   const nombre=$("nombre-rival").value.trim();
@@ -377,7 +432,7 @@ document.querySelectorAll("[data-resultado]").forEach(b=>b.onclick=async()=>{
 });
 
 posicionInicial();
-iniciarGoogle().then(cargarRivales);
+iniciarGoogle();
 </script>
 </body>
 </html>

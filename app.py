@@ -6,10 +6,12 @@ Guardas perfiles de rivales y las partidas que juegas contra cada uno
 El bot aprende de las partidas guardadas de ese rival y te sugiere
 movimientos para vencerle.
 
-Inicio de sesión con Google (opcional): si la variable de entorno
-GOOGLE_CLIENT_ID está configurada, los rivales y partidas quedan ligados
-a tu cuenta de Google y puedes usarlos desde varios dispositivos.
-Sin esa variable, la web funciona en modo local (un solo usuario).
+Inicio de sesión con Google obligatorio en la web publicada: al entrar
+sale primero la ventana de iniciar sesión y sin sesión no se puede hacer
+nada. Con GOOGLE_CLIENT_ID configurada, la API rechaza (401) cualquier
+petición sin token válido y los rivales/partidas quedan ligados a tu
+cuenta de Google. Solo en local (python3 app.py en localhost sin esa
+variable) hay modo de un usuario para poder probarlo.
 """
 import json, os, sqlite3, time, urllib.request
 from collections import Counter

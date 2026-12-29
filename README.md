@@ -43,7 +43,10 @@ usarlos desde el móvil y el ordenador:
    `http://localhost:8000`).
 2. Pon el ID de ese cliente en la variable de entorno `GOOGLE_CLIENT_ID`
    (en Vercel: Settings → Environment Variables) y vuelve a desplegar.
-3. La web lo lee desde `/api/config` y muestra el botón de Google.
+3. La web lo lee desde `/api/config` y muestra primero la ventana de
+   iniciar sesión con Google: sin sesión no se puede entrar ni usarla.
+   (Solo en local, en localhost sin `GOOGLE_CLIENT_ID`, hay modo de un
+   usuario para probarlo con `python3 app.py`.)
    Cada rival y partida queda ligado a tu cuenta.
 
 ## Publicarla en Vercel
