@@ -50,6 +50,14 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
    bot-rival imita la jugada que ese rival hizo en esa posición exacta;
    si no consta, juega con el motor sin regalar material ni mate.
 
+8. La web **detecta el dispositivo** (móvil, tablet u ordenador, por
+   pantalla táctil y tamaño, no solo por el navegador) y se adapta:
+   en móvil el tablero ocupa todo el ancho útil sin deformarse ni
+   scroll horizontal, botones grandes para el dedo, coronación con
+   opciones grandes y, al girarlo, tablero y consejo lado a lado;
+   en ordenador, tablero y panel lado a lado. El motor piensa con
+   menos presupuesto de tiempo en móvil para no bloquear la pantalla.
+
 ## Tecnología
 
 - **Python** (solo biblioteca estándar) como lenguaje principal: `app.py`

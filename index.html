@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Aprende de tus rivales en ajedrez</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
@@ -59,6 +59,70 @@
     text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.45)}
   .ventana-login h1{font-size:1.4rem;margin:0 0 10px}
   #zona-google{display:flex;justify-content:center;margin:18px 0 6px;min-height:44px}
+
+  /* ---------- Adaptación por dispositivo ----------
+     La web detecta móvil/tablet/ordenador (táctil + tamaño, ver
+     detectarDispositivo) y pone data-dispositivo en <body>; el CSS
+     reacciona a eso y al ancho/orientación, así al girar el móvil
+     se readapta solo. Sin avisos: se nota en tamaños y controles. */
+  html{-webkit-text-size-adjust:100%}
+  body{overflow-x:hidden}
+  button{min-height:44px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  input,textarea,select{font-size:16px} /* 16px: iOS no hace zoom al tocar */
+  .disposicion-partida{display:grid;gap:16px;align-items:start}
+  .columna-tablero,.columna-panel{min-width:0}
+  .columna-panel h3:first-child{margin-top:0}
+  /* Ordenador / pantalla ancha: tablero y panel lado a lado */
+  @media (min-width:900px){
+    main{max-width:1180px}
+    .disposicion-partida{grid-template-columns:minmax(0,580px) minmax(300px,1fr)}
+    #tablero{width:min(100%,580px)}
+    #selector-coronacion{max-width:580px}
+    .rival .fila button{flex:0 1 auto}
+  }
+  /* Móvil y tablet en vertical: una columna, todo a dedo */
+  body[data-dispositivo="movil"] main,body[data-dispositivo="tablet"] main{padding:10px;gap:12px}
+  body[data-dispositivo="movil"] section,body[data-dispositivo="tablet"] section{padding:14px 12px;border-radius:12px}
+  body[data-dispositivo="movil"] header{padding:12px 10px}
+  body[data-dispositivo="movil"] h1{font-size:1.2rem}
+  body[data-dispositivo="movil"]{font-size:17px}
+  body[data-dispositivo="movil"] button,body[data-dispositivo="tablet"] button{min-height:52px;padding:12px 16px;font-size:1.05rem}
+  body[data-dispositivo="movil"] .rival .fila button{flex:1 1 100%}
+  body[data-dispositivo="tablet"] .rival .fila button{flex:1 1 40%}
+  body[data-dispositivo="movil"] #crear-rival{width:100%}
+  body[data-dispositivo="movil"] #pregunta-color .fila button,
+  body[data-dispositivo="movil"] #zona-guardar .fila button{flex:1 1 30%}
+  body[data-dispositivo="movil"] #controles-partida button{flex:1 1 45%}
+  body[data-dispositivo="movil"] #consejo{font-size:1.05rem;line-height:1.5}
+  body[data-dispositivo="movil"] .pequeno{font-size:.95rem;line-height:1.45}
+  body[data-dispositivo="movil"] li{line-height:1.5;margin-bottom:6px}
+  body[data-dispositivo="movil"] #historial{max-height:140px}
+  body[data-dispositivo="movil"] #pantalla-login{padding:12px;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  body[data-dispositivo="movil"] .ventana-login{padding:24px 18px}
+  /* Coronación grande y tocable: 4 opciones en fila, sin salirse */
+  #opciones-coronacion{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .opcion-coronacion{min-height:64px;padding:8px 4px}
+  body[data-dispositivo="movil"] .opcion-coronacion{min-height:76px;font-size:3rem}
+  body[data-dispositivo="movil"] #cancelar-coronacion{width:100%}
+  /* Tablero: todo el ancho útil en móvil, cuadrado, sin scroll lateral */
+  body[data-dispositivo="movil"] #tablero{width:min(100%,calc(100vw - 44px))}
+  body[data-dispositivo="tablet"] #tablero{width:min(100%,640px)}
+  /* Móvil en horizontal: tablero a la izquierda limitado por el alto,
+     panel a la derecha, para no tener que bajar a ver el consejo */
+  @media (orientation:landscape) and (max-height:540px){
+    body[data-dispositivo="movil"] .disposicion-partida,
+    body[data-dispositivo="tablet"] .disposicion-partida{grid-template-columns:auto minmax(240px,1fr)}
+    body[data-dispositivo="movil"] #tablero,body[data-dispositivo="tablet"] #tablero{
+      width:min(calc(100dvh - 120px),58vw)}
+    body[data-dispositivo="movil"] #selector-coronacion{max-width:58vw}
+    body[data-dispositivo="movil"] #historial{max-height:90px}
+  }
+  /* Pantallas muy estrechas (320px): nada se sale */
+  @media (max-width:360px){
+    main{padding:8px}section{padding:12px 10px}
+    body[data-dispositivo="movil"] #tablero{width:min(100%,calc(100vw - 36px))}
+    .opcion-coronacion{font-size:2.2rem}
+  }
 </style>
 </head>
 <body>
@@ -89,6 +153,7 @@
       <li>El bot aprende la <b>apertura/entrada principal</b> de cada rival (con blancas y con negras): la verás en su ficha y al empezar la partida, se actualiza sola con cada partida que guardes, y el bot la anticipa preparando la respuesta que mejor te ha ido contra ella.</li>
       <li>Al <b>coronar</b> un peón, la web te pregunta a qué pieza corona (reina, torre, alfil o caballo). Coronar es la jugada: después pasa el turno al otro, sin movimiento extra.</li>
       <li>El bot piensa con un <b>motor de búsqueda</b> (minimax con poda, varias jugadas por delante y capturas hasta el final del intercambio): no sacrifica piezas sin mate o ganancia clara, no permite un mate evitable si hay defensa y no se queda en bucle repitiendo posiciones. Lo que aprende de cada rival —su apertura principal, qué respuestas te han funcionado y <b>qué patrones de mate usa</b> (pasillo, dama apoyada… según sus partidas guardadas)— solo desempata entre jugadas igual de buenas, nunca manda sobre el material ni sobre el mate. Si el rival amenaza mate, el panel te avisa y te dice si es un patrón que ya te ha dado antes; en Aprender, el bot-rival imita lo que ese rival hizo en esa posición exacta y, si no consta, juega con el motor sin regalar piezas.</li>
+    <li>La web detecta si estás en <b>móvil, tablet u ordenador</b> y se adapta sola: en el móvil el tablero ocupa todo el ancho con botones grandes para el dedo (también al girarlo), y en el ordenador el tablero y el consejo van lado a lado.</li>
     </ol>
     <p class="pequeno" id="estado-sesion"></p>
     <button id="cerrar-sesion" class="secundario" hidden>Cerrar sesión</button>
@@ -121,12 +186,16 @@
     <p id="modo-partida"></p>
     <p id="perfil-apertura" class="pequeno"></p>
     <p id="turno"></p>
+    <div class="disposicion-partida">
+    <div class="columna-tablero">
     <div id="tablero"></div>
     <div id="selector-coronacion" hidden>
       <p><b>👑 ¿A qué pieza corona?</b></p>
-      <div id="opciones-coronacion" class="fila"></div>
+      <div id="opciones-coronacion"></div>
       <p><button id="cancelar-coronacion" class="secundario">Cancelar</button></p>
     </div>
+    </div>
+    <div class="columna-panel">
     <h3>🤖 Consejo del bot</h3>
     <div id="consejo">Elige un rival y empieza la partida.</div>
     <h3>Movimientos</h3>
@@ -140,6 +209,8 @@
     </div>
     </div>
     <p class="pequeno" id="resumen-rival"></p>
+    </div>
+    </div>
     </div>
   </section>
 </main>
@@ -158,6 +229,36 @@ let miColor=null; // se elige al empezar cada partida; sin elección no se juega
 let modoAprender=false; // entrenamiento: el bot imita al rival y tú mueves tus piezas
 let recomendacionCache=null,ultimaJugadaBotRival=null;
 let coronacionPendiente=null; // jugadas de coronación esperando que Ian elija pieza
+
+/* ---------- Detección de dispositivo ----------
+   Móvil/tablet frente a ordenador por pantalla táctil + tamaño,
+   no solo por el user-agent (una tablet y un portátil táctil se
+   distinguen por el ancho; un móvil girado sigue siendo móvil por
+   su lado corto). Se reevalúa al girar o cambiar el tamaño. */
+let dispositivo="ordenador";
+function detectarDispositivo(){
+  const tactil=(navigator.maxTouchPoints||0)>0
+    ||window.matchMedia("(pointer:coarse)").matches;
+  const ladoCorto=Math.min(window.innerWidth,window.innerHeight);
+  const ladoLargo=Math.max(window.innerWidth,window.innerHeight);
+  if(tactil&&ladoCorto<=600)dispositivo="movil";
+  else if(tactil&&ladoLargo<=1366)dispositivo="tablet";
+  else if(ladoCorto<=600)dispositivo="movil"; // ventana estrecha: como móvil
+  else dispositivo="ordenador";
+  document.body.dataset.dispositivo=dispositivo;
+  document.body.dataset.orientacion=
+    window.innerWidth>=window.innerHeight?"horizontal":"vertical";
+  return dispositivo;
+}
+detectarDispositivo();
+window.addEventListener("resize",detectarDispositivo);
+window.addEventListener("orientationchange",()=>setTimeout(detectarDispositivo,50));
+// Presupuesto del motor según dispositivo: en móvil piensa menos
+// tiempo para no bloquear la pantalla; la búsqueda se queda con la
+// última profundidad completa, así la jugada sigue siendo segura.
+function tiempoMotorMs(){
+  return dispositivo==="movil"?380:dispositivo==="tablet"?500:650;
+}
 let mejorCache=null; // la evaluación con respuesta del rival se cachea por posición
 let generacionBot=0,botProgramado=null; // evita movimientos extra del bot programados antes
 // Regla de Ian: primera partida contra un rival = mueves todas las piezas;
@@ -791,7 +892,8 @@ function buscarMotor(t,color,estado,profundidad,alfa,beta,ply,camino,cache){
 // profundidad no termina, se queda con la anterior completa).
 // `desempate(m,nota)` devuelve centipeones de aprendizaje/estilo y se
 // recorta a ±35: solo ordena jugadas de evaluación parecida.
-function buscarMejorJugada(color,desempate,tiempoMs=650){
+function buscarMejorJugada(color,desempate,tiempoMs){
+  if(!tiempoMs)tiempoMs=tiempoMotorMs();
   const legales=movimientosLegales(color);
   if(!legales.length)return null;
   const rival=color==="blancas"?"negras":"blancas";
@@ -838,7 +940,7 @@ function buscarMejorJugada(color,desempate,tiempoMs=650){
     // Ni la primera profundidad cupo en el tiempo (móvil lento): respaldo
     // a profundidad 1 con búsqueda de capturas, para devolver siempre una
     // jugada que no regale material en el intercambio inmediato.
-    motorLimite=Date.now()+3000;
+    motorLimite=Date.now()+(dispositivo==="movil"?900:3000);
     const resultados=ordenadas.map(m=>{
       const copia=aplicarEnCopia(tablero,m);
       const valor=posicionesVistas.includes(clavePosicion(copia,rival))?0
@@ -1320,7 +1422,7 @@ function quizasMueveBot(){
     }else if(!modoAprender&&turno===miColor){
       const m=movimientoDelBot();if(m)hacerMovimiento(m);else dibujar();
     }
-  },650);
+  },dispositivo==="movil"?350:650);
 }
 
 /* ---------- Dibujar y jugar ---------- */
