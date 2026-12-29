@@ -68,6 +68,7 @@
       <li><b>Primera partida contra ese rival:</b> mueve aquí <b>todas</b> las piezas, las tuyas y las de tu rival, registrando la partida real. El bot sabe qué pieza mueve cada uno.</li>
       <li>Al terminar, guarda el resultado. La partida queda guardada en ese rival, en tu cuenta.</li>
       <li><b>En las siguientes partidas</b> (aunque recargues la página): tú mueves solo las piezas de tu rival, tal como las mueve él en la partida real, y el bot mueve automáticamente tus piezas buscando la mejor jugada para vencerle, aprendiendo de las partidas guardadas contra él.</li>
+      <li>El bot aprende la <b>apertura/entrada principal</b> de cada rival (con blancas y con negras): la verás en su ficha y al empezar la partida, se actualiza sola con cada partida que guardes, y el bot la anticipa preparando la respuesta que mejor te ha ido contra ella.</li>
     </ol>
     <p class="pequeno" id="estado-sesion"></p>
     <button id="cerrar-sesion" class="secundario" hidden>Cerrar sesión</button>
@@ -97,6 +98,7 @@
     </div>
     <div id="zona-juego" hidden>
     <p id="modo-partida"></p>
+    <p id="perfil-apertura" class="pequeno"></p>
     <p id="turno"></p>
     <div id="tablero"></div>
     <h3>🤖 Consejo del bot</h3>
@@ -141,6 +143,52 @@ async function api(ruta,opciones={}){
 }
 const $=id=>document.getElementById(id);
 const nombreCasilla=(f,c)=>"abcdefgh"[c]+(8-f);
+
+/* ---------- Apertura/entrada principal de cada rival ---------- */
+// Se calcula desde las partidas guardadas de ese rival (no se guarda nada
+// nuevo): por eso se actualiza sola con cada partida que guardes. Solo se
+// da por aprendida si la misma entrada se repite en 2+ partidas de ese
+// color; si no, «aún aprendiendo» en vez de inventar.
+function aperturaDePartida(partida){
+  const colorRival=partida.mi_color==="blancas"?"negras":"blancas";
+  return partida.movimientos.filter(m=>m.color===colorRival).slice(0,3).map(m=>m.notacion);
+}
+function perfilAperturas(partidas=partidasRival){
+  const perfil={};
+  for(const colorRival of["blancas","negras"]){
+    const deEsteColor=partidas.filter(p=>(p.mi_color==="blancas"?"negras":"blancas")===colorRival);
+    const conteo={};
+    for(const partida of deEsteColor){
+      const jugadas=aperturaDePartida(partida);
+      if(!jugadas.length)continue;
+      const clave=jugadas.join(" ");
+      conteo[clave]??={jugadas,veces:0,resultados:{}};
+      conteo[clave].veces++;
+      const r=partida.resultado||"sin terminar";
+      conteo[clave].resultados[r]=(conteo[clave].resultados[r]||0)+1;
+    }
+    const principal=Object.values(conteo).sort((a,b)=>b.veces-a.veces
+      ||((b.resultados.gane||0)-(b.resultados.perdi||0))-((a.resultados.gane||0)-(a.resultados.perdi||0)))[0]||null;
+    if(principal)principal.de=deEsteColor.length;
+    perfil[colorRival]={colorRival,partidas:deEsteColor.length,
+      suficiente:!!(principal&&principal.veces>=2),principal};
+  }
+  return perfil;
+}
+function textoPerfilColor(perfilColor,nombre){
+  if(!perfilColor||!perfilColor.partidas)
+    return `Con ${perfilColor?.colorRival||""}: aún aprendiendo su apertura (sin partidas guardadas de ese color).`;
+  if(!perfilColor.suficiente)
+    return `Con ${perfilColor.colorRival}: aún aprendiendo su apertura (${perfilColor.partidas} partida(s) guardada(s); se confirma cuando una entrada se repita).`;
+  const p=perfilColor.principal,r=p.resultados;
+  return `🎯 Con ${perfilColor.colorRival}, ${nombre} suele abrir con ${p.jugadas.join(", ")} `+
+    `(en ${p.veces} de ${p.de} partidas; contra eso: ${r.gane||0} ganada(s), ${r.perdi||0} perdida(s), ${r.tablas||0} tablas).`;
+}
+function textoAperturasRival(r){
+  if(!r.aperturas)return "";
+  return ["blancas","negras"].map(c=>textoPerfilColor(
+    {colorRival:c,...r.aperturas[c]},r.nombre)).join(" ");
+}
 
 /* ---------- Inicio de sesión con Google (obligatorio) ---------- */
 const esLocal=["localhost","127.0.0.1",""].includes(location.hostname);
@@ -207,8 +255,9 @@ async function cargarRivales(){
   const lista=$("lista-rivales");lista.innerHTML=rivales.length?"":"<p class='pequeno'>Aún no tienes rivales. Crea el primero arriba.</p>";
   for(const r of rivales){
     const div=document.createElement("div");div.className="rival"+(rivalActivo?.id===r.id?" activo":"");
-    div.innerHTML=`<b></b> <span class="pequeno">(${r.num_partidas} partidas guardadas)</span>`;
+    div.innerHTML=`<b></b> <span class="pequeno">(${r.num_partidas} partidas guardadas)</span><div class="pequeno apertura-rival"></div>`;
     div.querySelector("b").textContent=r.nombre;
+    div.querySelector(".apertura-rival").textContent=textoAperturasRival(r);
     const fila=document.createElement("div");fila.className="fila";
     const jugar=document.createElement("button");jugar.textContent="♟️ Jugar contra este rival";
     jugar.onclick=()=>elegirRival(r);
@@ -240,7 +289,8 @@ async function elegirRival(r){
     $("resumen-rival").textContent=e.partidas
       ?`El bot ha aprendido de ${e.partidas} partida(s) contra ${r.nombre}. `+
        `Aperturas que más usa: ${e.aperturas_frecuentes.map(a=>a[0]+" ("+a[1]+")").join(", ")||"—"}. `+
-       `Piezas que más mueve: ${e.piezas_que_mas_mueve.map(a=>a[0]+" ("+a[1]+")").join(", ")||"—"}.`
+       `Piezas que más mueve: ${e.piezas_que_mas_mueve.map(a=>a[0]+" ("+a[1]+")").join(", ")||"—"}. `+
+       ["blancas","negras"].map(c=>textoPerfilColor({colorRival:c,...perfilAperturas()[c]},r.nombre)).join(" ")
       :`Primera partida contra ${r.nombre}: mueve tú todas las piezas registrando la partida real y guarda el resultado. En las siguientes, tú moverás solo las piezas de ${r.nombre} y el bot moverá las tuyas para intentar vencerle.`;
   }
   cargarRivales();preguntarColor();
@@ -366,6 +416,22 @@ function mejorMovimientoMio(){
       if(m.color===miColor)
         frecuenciaMia[m.de+"-"+m.a]=(frecuenciaMia[m.de+"-"+m.a]||0)+(partida.resultado==="gane"?1:partida.resultado==="perdi"?-1:0);
   }
+  // Anticipa la apertura/entrada principal del rival: respuestas tuyas
+  // contra esa entrada concreta que ya te hicieron ganar o perder.
+  const colorRival=miColor==="blancas"?"negras":"blancas";
+  const perfilColor=perfilAperturas()[colorRival];
+  const respuestasContraPrincipal={};
+  if(perfilColor.suficiente&&historial.length<10){
+    const principal=perfilColor.principal.jugadas.join(" ");
+    for(const partida of partidasRival){
+      if(partida.mi_color!==miColor)continue;
+      if(aperturaDePartida(partida).join(" ")!==principal)continue;
+      const miSig=partida.movimientos[historial.length];
+      if(miSig&&miSig.color===miColor)
+        respuestasContraPrincipal[miSig.notacion]=(respuestasContraPrincipal[miSig.notacion]||0)
+          +(partida.resultado==="gane"?2:partida.resultado==="perdi"?-2:0);
+    }
+  }
   let mejor=null;
   for(const m of legales){
     const pieza=tablero[m.de[0]][m.de[1]].pieza;
@@ -378,6 +444,11 @@ function mejorMovimientoMio(){
     if(m.enroque){puntos+=8;motivos.push("enroca y protege tu rey")}
     if(respuestasGanadoras[nota]){puntos+=respuestasGanadoras[nota]*12;
       motivos.push(respuestasGanadoras[nota]>0?"esta respuesta ya te hizo ganar contra este rival":"ojo: esta respuesta ya te hizo perder contra este rival")}
+    const contraPrincipal=respuestasContraPrincipal[nota]||0;
+    if(contraPrincipal>0){puntos+=contraPrincipal*10;
+      motivos.push("prepara la respuesta que mejor te ha ido contra su apertura principal ("+perfilColor.principal.jugadas.join(", ")+")")}
+    else if(contraPrincipal<0){puntos+=contraPrincipal*10;
+      motivos.push("ojo: contra su apertura principal esta respuesta ya te hizo perder")}
     const frec=frecuenciaMia[nombreCasilla(m.de[0],m.de[1])+"-"+nombreCasilla(m.a[0],m.a[1])]||0;
     if(frec>0){puntos+=Math.min(frec,4)*3;motivos.push("es una jugada que te ha funcionado contra este rival")}
     else if(frec<0)puntos+=Math.max(frec,-4)*3;
@@ -454,6 +525,8 @@ function dibujar(){
   $("modo-partida").textContent=modoBot()
     ?`🤖 Modo bot: ${rivalActivo.nombre} ya tiene ${partidasRival.length} partida(s) guardada(s) en tu cuenta. Tú mueves solo las piezas de ${rivalActivo.nombre}, como las juegue él en la partida real, y el bot mueve automáticamente las tuyas para intentar vencerle.`
     :`✍️ Primera partida contra ${rivalActivo.nombre}: mueves tú todas las piezas, registrando la partida real. Al guardarla, en las siguientes tú moverás solo las de ${rivalActivo.nombre} y el bot moverá las tuyas.`;
+  $("perfil-apertura").textContent=textoPerfilColor(
+    perfilAperturas()[miColor==="blancas"?"negras":"blancas"],rivalActivo.nombre);
   const quien=turno===miColor
     ?(modoBot()?"turno del bot con tus piezas":"tu turno")
     :(modoBot()?"mueve tú las piezas de "+rivalActivo.nombre:"turno de "+rivalActivo.nombre+" (lo mueves tú)");

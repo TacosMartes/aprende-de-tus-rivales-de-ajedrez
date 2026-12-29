@@ -180,6 +180,53 @@ def _registrar_usuario(datos, clave, usuario):
         datos["usuarios"][clave] = {"nombre": usuario["nombre"], "foto": usuario["foto"]}
 
 
+def _apertura_rival(partida):
+    """Primeras 3 jugadas del rival en una partida (su entrada)."""
+    color_rival = "negras" if partida["mi_color"] == "blancas" else "blancas"
+    return [m.get("notacion", "") for m in partida["movimientos"]
+            if m.get("color") == color_rival][:3]
+
+
+def perfil_aperturas(partidas):
+    """Apertura/entrada principal del rival, por color, desde sus partidas.
+
+    Se calcula al momento desde las partidas guardadas (no se guarda nada
+    nuevo), así que se actualiza solo con cada partida que se guarda y
+    los datos existentes en el Blob/SQLite no se tocan. Solo se da por
+    aprendida si la misma entrada se repite en 2+ partidas de ese color;
+    si no, «aún aprendiendo» en vez de inventar.
+    """
+    perfil = {}
+    for color_rival in ("blancas", "negras"):
+        de_este_color = [p for p in partidas
+                         if ("negras" if p["mi_color"] == "blancas" else "blancas") == color_rival]
+        conteo = {}
+        for partida in de_este_color:
+            jugadas = tuple(_apertura_rival(partida))
+            if not jugadas:
+                continue
+            e = conteo.setdefault(jugadas, {"jugadas": list(jugadas), "veces": 0,
+                                            "resultados": Counter()})
+            e["veces"] += 1
+            e["resultados"][partida["resultado"] or "sin terminar"] += 1
+        principal = None
+        if conteo:
+            mejor = max(conteo.values(),
+                        key=lambda e: (e["veces"],
+                                       e["resultados"].get("gane", 0) - e["resultados"].get("perdi", 0),
+                                       e["jugadas"]))
+            principal = {"jugadas": mejor["jugadas"], "veces": mejor["veces"],
+                         "de": len(de_este_color),
+                         "resultados": dict(mejor["resultados"])}
+        perfil[color_rival] = {
+            "color_rival": color_rival,
+            "partidas": len(de_este_color),
+            "suficiente": bool(principal and principal["veces"] >= 2),
+            "principal": principal,
+        }
+    return perfil
+
+
 def estadisticas(partidas, mi_color_defecto="blancas"):
     """Lo que el bot aprende de un rival a partir de sus partidas guardadas."""
     aperturas, piezas_rival, destinos_rival, capturas_rival = Counter(), Counter(), Counter(), Counter()
@@ -203,6 +250,7 @@ def estadisticas(partidas, mi_color_defecto="blancas"):
         "piezas_que_mas_mueve": piezas_rival.most_common(5),
         "casillas_favoritas": destinos_rival.most_common(5),
         "piezas_que_mas_captura": capturas_rival.most_common(5),
+        "aperturas_por_color": perfil_aperturas(partidas),
     }
 
 
@@ -259,7 +307,9 @@ class H(BaseHTTPRequestHandler):
             rivales = []
             for r in sorted((r for r in datos["rivales"] if r["propietario_sub"] == clave),
                             key=lambda r: -r["id"]):
-                rivales.append({**r, "num_partidas": len(self._partidas_de(datos, clave, r["id"]))})
+                partidas_r = self._partidas_de(datos, clave, r["id"])
+                rivales.append({**r, "num_partidas": len(partidas_r),
+                                "aperturas": perfil_aperturas(partidas_r)})
             return self._json(rivales)
         if len(partes) == 4 and partes[:2] == ["api", "rivales"] and partes[3] in ("partidas", "consejo"):
             rival = self._rival_propio(datos, clave, partes[2])

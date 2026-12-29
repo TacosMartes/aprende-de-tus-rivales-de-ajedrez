@@ -14,7 +14,13 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
    bot mueve automáticamente tus piezas** buscando la mejor jugada para
    vencerle: aprende de las partidas guardadas contra ese rival (qué
    respuestas ya te hicieron ganar o perder y qué jugadas te han
-   funcionado contra él) y explica por qué mueve eso.
+   funcionado contra él) y explica por qué mueve eso. También aprende la
+   **apertura/entrada principal de cada rival** (con blancas y con negras,
+   calculada desde sus partidas guardadas, así que se actualiza sola con
+   cada partida nueva): la muestra en la ficha del rival y al empezar la
+   partida, y la anticipa preparando la respuesta que mejor te ha ido
+   contra esa entrada. Si una entrada aún no se ha repetido, dice que
+   sigue aprendiendo su apertura en vez de inventarla.
 
 ## Tecnología
 
