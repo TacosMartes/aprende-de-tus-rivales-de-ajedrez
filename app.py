@@ -1,10 +1,18 @@
-"""Aprende de tus rivales en ajedrez: Python + SQLite.
+"""Aprende de tus rivales en ajedrez: Python + SQLite / Vercel Blob.
 Ejecutar: python3 app.py -> http://localhost:8000
 
 Guardas perfiles de rivales y las partidas que juegas contra cada uno
 (moviendo tú todas las piezas en el tablero, como en la partida real).
 El bot aprende de las partidas guardadas de ese rival y te sugiere
 movimientos para vencerle.
+
+Almacenamiento permanente: en Vercel, si hay un Blob conectado
+(BLOB_READ_WRITE_TOKEN), usuarios/rivales/partidas se guardan en un
+blob JSON privado (ajedrez/datos.json) y sobreviven a recargas,
+reinicios y despliegues. Sin Blob (en tu ordenador con python3 app.py)
+se usa SQLite local (ajedrez.db), como antes. Ojo: en Vercel sin Blob
+el SQLite vive en /tmp y es temporal: por eso el rival «se iba» al
+recargar.
 
 Inicio de sesión con Google obligatorio en la web publicada: al entrar
 sale primero la ventana de iniciar sesión y sin sesión no se puede hacer
@@ -13,8 +21,9 @@ petición sin token válido y los rivales/partidas quedan ligados a tu
 cuenta de Google. Solo en local (python3 app.py en localhost sin esa
 variable) hay modo de un usuario para poder probarlo.
 """
-import json, os, sqlite3, time, urllib.request
+import hashlib, json, os, sqlite3, time, urllib.request
 from collections import Counter
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, urlencode
@@ -22,6 +31,18 @@ from urllib.parse import urlparse, urlencode
 BASE = Path(__file__).parent
 DB = Path(os.environ.get("AJEDREZ_DB", BASE / "ajedrez.db"))
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+
+# Almacenamiento permanente en Vercel Blob si está conectado; si no, SQLite local.
+BLOB_ACTIVO = bool(os.environ.get("BLOB_READ_WRITE_TOKEN") or os.environ.get("BLOB_STORE_ID"))
+BLOB_RUTA = "ajedrez/datos.json"
+# El almacén de este proyecto es privado; si algún día se conecta uno
+# público, se puede cambiar con AJEDREZ_BLOB_ACCESS=public.
+BLOB_ACCESS = os.environ.get("AJEDREZ_BLOB_ACCESS", "private").strip() or "private"
+
+
+def _blob():
+    from vercel.blob import sync as blob
+    return blob
 
 
 def db():
@@ -44,6 +65,76 @@ def db():
       movimientos TEXT DEFAULT '[]',
       creado TEXT DEFAULT CURRENT_TIMESTAMP)""")
     return con
+
+
+def _datos_vacios():
+    return {"usuarios": {}, "rivales": [], "partidas": [],
+            "siguiente_rival_id": 1, "siguiente_partida_id": 1}
+
+
+def cargar_datos():
+    """Todo el estado: {usuarios, rivales, partidas, siguientes ids}."""
+    if BLOB_ACTIVO:
+        try:
+            r = _blob().get_blob(BLOB_RUTA, access=BLOB_ACCESS)
+            datos = json.loads(r.body.decode())
+            base = _datos_vacios()
+            base.update(datos)
+            return base
+        except Exception:
+            return _datos_vacios()
+    datos = _datos_vacios()
+    with db() as con:
+        for r in con.execute("SELECT * FROM usuarios"):
+            datos["usuarios"][r["sub"]] = {"nombre": r["nombre"], "foto": r["foto"]}
+        datos["rivales"] = [dict(r) for r in con.execute("SELECT * FROM rivales ORDER BY id")]
+        for r in con.execute("SELECT * FROM partidas ORDER BY id"):
+            p = dict(r)
+            try:
+                p["movimientos"] = json.loads(p["movimientos"] or "[]")
+            except Exception:
+                p["movimientos"] = []
+            datos["partidas"].append(p)
+    if datos["rivales"]:
+        datos["siguiente_rival_id"] = max(r["id"] for r in datos["rivales"]) + 1
+    if datos["partidas"]:
+        datos["siguiente_partida_id"] = max(p["id"] for p in datos["partidas"]) + 1
+    return datos
+
+
+def guardar_datos(datos):
+    if BLOB_ACTIVO:
+        _blob().put_blob(BLOB_RUTA, json.dumps(datos, ensure_ascii=False).encode(),
+                         access=BLOB_ACCESS, allow_overwrite=True,
+                         content_type="application/json", cache_control_max_age=0)
+        return
+    with db() as con:
+        con.execute("DELETE FROM partidas")
+        con.execute("DELETE FROM rivales")
+        con.execute("DELETE FROM usuarios")
+        for sub, u in datos["usuarios"].items():
+            con.execute("INSERT INTO usuarios(sub,nombre,foto) VALUES(?,?,?)",
+                        (sub, u.get("nombre", ""), u.get("foto", "")))
+        for r in datos["rivales"]:
+            con.execute("INSERT INTO rivales(id,propietario_sub,nombre,como_juega,creado) VALUES(?,?,?,?,?)",
+                        (r["id"], r["propietario_sub"], r["nombre"],
+                         r.get("como_juega", ""), r.get("creado") or _ahora()))
+        for p in datos["partidas"]:
+            con.execute("""INSERT INTO partidas(id,rival_id,propietario_sub,mi_color,resultado,movimientos,creado)
+                           VALUES(?,?,?,?,?,?,?)""",
+                        (p["id"], p["rival_id"], p["propietario_sub"], p.get("mi_color", "blancas"),
+                         p.get("resultado", ""), json.dumps(p.get("movimientos", []), ensure_ascii=False),
+                         p.get("creado") or _ahora()))
+        con.commit()
+
+
+def _ahora():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _clave_cuenta(sub):
+    """La cuenta se guarda como huella, no como identificador en claro."""
+    return hashlib.sha256(sub.encode()).hexdigest() if sub != "local" else "local"
 
 
 def usuario_google(cabeceras):
@@ -75,18 +166,18 @@ def usuario_google(cabeceras):
 
 
 def propietario(cabeceras):
-    """Devuelve (sub, error). En modo local sin Google, sub='local'."""
+    """Devuelve (clave_cuenta, usuario, error). En local sin Google, 'local'."""
     usuario = usuario_google(cabeceras)
     if usuario is None:
-        return "local", None
+        return "local", None, None
     if usuario is False:
-        return None, "inicia sesión con Google"
-    with db() as con:
-        con.execute("INSERT INTO usuarios(sub,nombre,foto) VALUES(?,?,?) "
-                    "ON CONFLICT(sub) DO UPDATE SET nombre=excluded.nombre, foto=excluded.foto",
-                    (usuario["sub"], usuario["nombre"], usuario["foto"]))
-        con.commit()
-    return usuario["sub"], None
+        return None, None, "inicia sesión con Google"
+    return _clave_cuenta(usuario["sub"]), usuario, None
+
+
+def _registrar_usuario(datos, clave, usuario):
+    if usuario:
+        datos["usuarios"][clave] = {"nombre": usuario["nombre"], "foto": usuario["foto"]}
 
 
 def estadisticas(partidas, mi_color_defecto="blancas"):
@@ -131,14 +222,23 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
-    def _rival_propio(self, con, sub, rival_id):
-        return con.execute("SELECT * FROM rivales WHERE id=? AND propietario_sub=?",
-                           (rival_id, sub)).fetchone()
+    @staticmethod
+    def _rival_propio(datos, clave, rival_id):
+        for r in datos["rivales"]:
+            if str(r["id"]) == str(rival_id) and r["propietario_sub"] == clave:
+                return r
+        return None
+
+    @staticmethod
+    def _partidas_de(datos, clave, rival_id):
+        return [p for p in datos["partidas"]
+                if str(p["rival_id"]) == str(rival_id) and p["propietario_sub"] == clave]
 
     def do_GET(self):
         u = urlparse(self.path)
         if u.path == "/api/config":
-            return self._json({"google_client_id": GOOGLE_CLIENT_ID or None})
+            return self._json({"google_client_id": GOOGLE_CLIENT_ID or None,
+                               "almacenamiento": "blob" if BLOB_ACTIVO else "sqlite"})
         if u.path in ("/", "/index.html"):
             f = BASE / "index.html"
             if not f.exists():
@@ -150,86 +250,85 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b)
             return
-        sub, error = propietario(self.headers)
+        clave, _usuario, error = propietario(self.headers)
         if error:
             return self._json({"error": error}, 401)
         partes = [p for p in u.path.split("/") if p]
-        with db() as con:
-            if partes == ["api", "rivales"]:
-                filas = con.execute(
-                    """SELECT r.*, COUNT(p.id) AS num_partidas FROM rivales r
-                       LEFT JOIN partidas p ON p.rival_id = r.id
-                       WHERE r.propietario_sub = ? GROUP BY r.id ORDER BY r.id DESC""",
-                    (sub,)).fetchall()
-                return self._json([dict(r) for r in filas])
-            if len(partes) == 4 and partes[:2] == ["api", "rivales"] and partes[3] in ("partidas", "consejo"):
-                rival = self._rival_propio(con, sub, partes[2])
-                if not rival:
-                    return self._json({"error": "rival no encontrado"}, 404)
-                filas = con.execute(
-                    "SELECT * FROM partidas WHERE rival_id=? AND propietario_sub=? ORDER BY id DESC",
-                    (partes[2], sub)).fetchall()
-                partidas = []
-                for r in filas:
-                    p = dict(r)
-                    try:
-                        p["movimientos"] = json.loads(p["movimientos"] or "[]")
-                    except Exception:
-                        p["movimientos"] = []
-                    partidas.append(p)
-                if partes[3] == "partidas":
-                    return self._json(partidas)
-                return self._json({"rival": dict(rival), "estadisticas": estadisticas(partidas)})
+        datos = cargar_datos()
+        if partes == ["api", "rivales"]:
+            rivales = []
+            for r in sorted((r for r in datos["rivales"] if r["propietario_sub"] == clave),
+                            key=lambda r: -r["id"]):
+                rivales.append({**r, "num_partidas": len(self._partidas_de(datos, clave, r["id"]))})
+            return self._json(rivales)
+        if len(partes) == 4 and partes[:2] == ["api", "rivales"] and partes[3] in ("partidas", "consejo"):
+            rival = self._rival_propio(datos, clave, partes[2])
+            if not rival:
+                return self._json({"error": "rival no encontrado"}, 404)
+            partidas = sorted(self._partidas_de(datos, clave, partes[2]),
+                              key=lambda p: -p["id"])
+            if partes[3] == "partidas":
+                return self._json(partidas)
+            return self._json({"rival": rival, "estadisticas": estadisticas(partidas)})
         return self._json({"error": "ruta no encontrada"}, 404)
 
     def do_POST(self):
         u = urlparse(self.path)
-        sub, error = propietario(self.headers)
+        clave, usuario, error = propietario(self.headers)
         if error:
             return self._json({"error": error}, 401)
-        datos = self._cuerpo()
+        datos_post = self._cuerpo()
         partes = [p for p in u.path.split("/") if p]
-        with db() as con:
-            if partes == ["api", "rivales"]:
-                nombre = str(datos.get("nombre", "")).strip()[:60]
-                if not nombre:
-                    return self._json({"error": "ponle un nombre al rival"}, 400)
-                cur = con.execute(
-                    "INSERT INTO rivales(propietario_sub,nombre,como_juega) VALUES(?,?,?)",
-                    (sub, nombre, str(datos.get("como_juega", "")).strip()[:500]))
-                con.commit()
-                return self._json({"id": cur.lastrowid, "nombre": nombre}, 201)
-            if len(partes) == 4 and partes[:2] == ["api", "rivales"] and partes[3] == "partidas":
-                if not self._rival_propio(con, sub, partes[2]):
-                    return self._json({"error": "rival no encontrado"}, 404)
-                movimientos = datos.get("movimientos") or []
-                if not isinstance(movimientos, list) or not movimientos:
-                    return self._json({"error": "la partida no tiene movimientos"}, 400)
-                cur = con.execute(
-                    """INSERT INTO partidas(rival_id,propietario_sub,mi_color,resultado,movimientos)
-                       VALUES(?,?,?,?,?)""",
-                    (partes[2], sub,
-                     "negras" if datos.get("mi_color") == "negras" else "blancas",
-                     str(datos.get("resultado", ""))[:30],
-                     json.dumps(movimientos, ensure_ascii=False)))
-                con.commit()
-                return self._json({"id": cur.lastrowid}, 201)
+        datos = cargar_datos()
+        if partes == ["api", "rivales"]:
+            nombre = str(datos_post.get("nombre", "")).strip()[:60]
+            if not nombre:
+                return self._json({"error": "ponle un nombre al rival"}, 400)
+            _registrar_usuario(datos, clave, usuario)
+            rival = {"id": datos["siguiente_rival_id"], "propietario_sub": clave,
+                     "nombre": nombre,
+                     "como_juega": str(datos_post.get("como_juega", "")).strip()[:500],
+                     "creado": _ahora()}
+            datos["siguiente_rival_id"] += 1
+            datos["rivales"].append(rival)
+            guardar_datos(datos)
+            return self._json({"id": rival["id"], "nombre": nombre}, 201)
+        if len(partes) == 4 and partes[:2] == ["api", "rivales"] and partes[3] == "partidas":
+            rival = self._rival_propio(datos, clave, partes[2])
+            if not rival:
+                return self._json({"error": "rival no encontrado"}, 404)
+            movimientos = datos_post.get("movimientos") or []
+            if not isinstance(movimientos, list) or not movimientos:
+                return self._json({"error": "la partida no tiene movimientos"}, 400)
+            _registrar_usuario(datos, clave, usuario)
+            partida = {"id": datos["siguiente_partida_id"], "rival_id": rival["id"],
+                       "propietario_sub": clave,
+                       "mi_color": "negras" if datos_post.get("mi_color") == "negras" else "blancas",
+                       "resultado": str(datos_post.get("resultado", ""))[:30],
+                       "movimientos": movimientos, "creado": _ahora()}
+            datos["siguiente_partida_id"] += 1
+            datos["partidas"].append(partida)
+            guardar_datos(datos)
+            return self._json({"id": partida["id"]}, 201)
         return self._json({"error": "ruta no encontrada"}, 404)
 
     def do_DELETE(self):
         u = urlparse(self.path)
-        sub, error = propietario(self.headers)
+        clave, _usuario, error = propietario(self.headers)
         if error:
             return self._json({"error": error}, 401)
         partes = [p for p in u.path.split("/") if p]
-        with db() as con:
-            if len(partes) == 3 and partes[:2] == ["api", "rivales"]:
-                if not self._rival_propio(con, sub, partes[2]):
-                    return self._json({"error": "rival no encontrado"}, 404)
-                con.execute("DELETE FROM partidas WHERE rival_id=? AND propietario_sub=?", (partes[2], sub))
-                con.execute("DELETE FROM rivales WHERE id=? AND propietario_sub=?", (partes[2], sub))
-                con.commit()
-                return self._json({"ok": True})
+        datos = cargar_datos()
+        if len(partes) == 3 and partes[:2] == ["api", "rivales"]:
+            rival = self._rival_propio(datos, clave, partes[2])
+            if not rival:
+                return self._json({"error": "rival no encontrado"}, 404)
+            datos["partidas"] = [p for p in datos["partidas"]
+                                 if not (str(p["rival_id"]) == str(partes[2])
+                                         and p["propietario_sub"] == clave)]
+            datos["rivales"] = [r for r in datos["rivales"] if r["id"] != rival["id"]]
+            guardar_datos(datos)
+            return self._json({"ok": True})
         return self._json({"error": "ruta no encontrada"}, 404)
 
     def log_message(self, *args):

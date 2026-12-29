@@ -17,8 +17,10 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
 ## Tecnología
 
 - **Python** (solo biblioteca estándar) como lenguaje principal: `app.py`
-- **SQLite** como base de datos (`ajedrez.db`): tablas `usuarios`,
-  `rivales` y `partidas`, relacionadas por el rival y por la cuenta.
+- **Almacenamiento permanente**: en Vercel, un **Blob privado**
+  (`ajedrez/datos.json`) con usuarios, rivales y partidas; en tu
+  ordenador, **SQLite** (`ajedrez.db`) con las mismas tablas
+  relacionadas por el rival y por la cuenta.
 - **HTML/CSS/JavaScript** para el tablero (`index.html`), con movimientos
   legales, jaque, enroque, captura al paso y coronación automática a dama.
 
@@ -56,8 +58,10 @@ usarlos desde el móvil y el ordenador:
 Importa este repositorio en Vercel (https://vercel.com/new) y despliega.
 `vercel.json` y `api/index.py` ya están preparados.
 
-⚠️ **Aviso honesto:** en Vercel el disco es temporal, así que la base de
-datos SQLite vive en `/tmp` y los rivales/partidas guardados allí pueden
-perderse entre despliegues o reinicios. En local con `python3 app.py`
-sí se guardan de forma permanente. Para permanencia total en internet
-haría falta conectar una base de datos externa.
+Para que los rivales y partidas **no se pierdan al recargar**, el
+proyecto necesita un almacén **Blob** conectado (en Vercel: tu proyecto
+→ **Storage** → **Create Database** → **Blob**, acceso privado, y
+conectarlo al proyecto). Al conectarlo, Vercel añade solo la variable
+`BLOB_READ_WRITE_TOKEN` y la web guarda ahí los datos de forma
+permanente. Sin Blob, en Vercel el SQLite vive en `/tmp`, es temporal
+y el rival desaparece al recargar o redesplegar.

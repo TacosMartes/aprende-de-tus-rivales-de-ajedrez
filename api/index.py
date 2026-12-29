@@ -1,7 +1,8 @@
 """Entrada serverless para Vercel: reutiliza el manejador de app.py.
-Ojo: en Vercel el disco es temporal, así que la BD SQLite vive en /tmp
-y los rivales/partidas pueden perderse entre despliegues. Para datos
-permanentes de verdad haría falta una base de datos externa."""
+En Vercel los datos viven en Vercel Blob (privado, ajedrez/datos.json)
+si el almacén está conectado al proyecto (BLOB_READ_WRITE_TOKEN):
+así los rivales y partidas sobreviven a recargas y despliegues.
+Sin Blob, el SQLite de /tmp es solo un respaldo temporal."""
 import os, sys
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
