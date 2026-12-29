@@ -33,14 +33,19 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
    otra cosa, y al mover el bot-rival responde y marca la siguiente.
    El entrenamiento **no se guarda** como partida real, así que no
    contamina el aprendizaje sobre ese rival.
-7. El bot **no se queda en bucle** (ni en Aprender ni cuando mueve tus
-   piezas): penaliza repetir una posición ya vista en la partida y
-   deshacer su jugada anterior con la misma pieza, y busca progresar:
-   recortar el espacio/escapadas del rey rival y empujarle al borde,
-   acercar tu rey en los finales, avanzar peones pasados y meter otra
-   pieza en el ataque. En finales con pocas piezas busca varias
-   jugadas por delante, así en un final de dama contra rey encierra al
-   rey y llega al mate en vez de repetir jaques adelante/atrás.
+7. El bot **no se queda en bucle ni sacrifica sin motivo** (ni en
+   Aprender ni cuando mueve tus piezas): penaliza repetir posiciones,
+   vaivenes de la misma pieza entre dos casillas y jaques inútiles
+   repetidos, y busca variar de plan y progresar: traer otra pieza,
+   avanzar peones, cambiar de flanco, recortar el espacio/escapadas
+   del rey rival y empujarle al borde, y acercar tu rey en los
+   finales. No regala material si no hay mate, ganancia clara o
+   coronación a cambio; ante una jugada segura parecida, elige la
+   segura. En Aprender, el bot-rival tampoco se limita a defenderse:
+   ataca, captura lo que dejes colgado y da jaques útiles, sin regalar
+   piezas. En finales con pocas piezas busca varias jugadas por
+   delante, así en un final de dama contra rey encierra al rey y llega
+   al mate en vez de repetir jaques adelante/atrás.
 
 ## Tecnología
 
