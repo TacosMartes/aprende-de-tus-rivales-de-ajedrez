@@ -24,10 +24,18 @@
     width:min(100%,520px);aspect-ratio:1/1;container-type:inline-size;
     margin:auto;border:4px solid #6b4a2b;border-radius:6px;overflow:hidden;
     touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-  .casilla{display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;
+  .casilla{display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;position:relative;
     overflow:hidden;font-size:9.5cqw;cursor:pointer;user-select:none;-webkit-user-select:none;line-height:1;
     font-family:"Segoe UI Symbol","Noto Sans Symbols 2","DejaVu Sans",sans-serif}
   .clara{background:#f0d9b5}.oscura{background:#b58863}
+  /* Coordenadas a–h / 1–8 en la esquina de las casillas del borde:
+     absolutas, no ocupan sitio ni deforman el tablero cuadrado. */
+  .coord{position:absolute;font-size:2.9cqw;font-weight:700;line-height:1;pointer-events:none;
+    font-family:system-ui,sans-serif;text-shadow:none}
+  .coord-letra{right:4%;bottom:3%}
+  .coord-numero{left:4%;top:3%}
+  .clara .coord{color:#b58863}.oscura .coord{color:#f0d9b5}
+  .rec-origen .coord,.rec-destino .coord{color:#5a3d00}
   .seleccionada{outline:4px solid #4c7dff;outline-offset:-4px}
   .destino{box-shadow:inset 0 0 0 4px rgba(60,200,90,.85)}
   .sugerida{box-shadow:inset 0 0 0 4px rgba(255,190,0,.95)}
@@ -597,7 +605,7 @@ function dibujar(){
   const cont=$("tablero");cont.innerHTML="";
   const filas=miColor==="blancas"?[0,1,2,3,4,5,6,7]:[7,6,5,4,3,2,1,0];
   const cols=miColor==="blancas"?[0,1,2,3,4,5,6,7]:[7,6,5,4,3,2,1,0];
-  for(const f of filas)for(const c of cols){
+  filas.forEach((f,fi)=>cols.forEach((c,ci)=>{
     const div=document.createElement("div");
     div.className="casilla "+(((f+c)%2===0)?"clara":"oscura");
     if(seleccion&&seleccion[0]===f&&seleccion[1]===c)div.classList.add("seleccionada");
@@ -608,10 +616,16 @@ function dibujar(){
       div.classList.add("rec-origen");
     const p=tablero[f][c];
     if(p){div.textContent=PIEZAS[p.pieza];div.classList.add(p.color==="blancas"?"blanca":"negra")}
+    // Coordenadas según la orientación: letra en la fila de abajo,
+    // número en la columna de la izquierda (a/1 con blancas, h/8 con negras).
+    if(ci===0){const n=document.createElement("span");n.className="coord coord-numero";
+      n.textContent=8-f;div.append(n)}
+    if(fi===7){const l=document.createElement("span");l.className="coord coord-letra";
+      l.textContent="abcdefgh"[c];div.append(l)}
     div.title=nombreCasilla(f,c);
     div.onclick=()=>tocar(f,c);
     cont.append(div);
-  }
+  }));
   $("modo-partida").textContent=modoAprender
     ?`🎓 Modo Aprender contra ${rivalActivo.nombre}: el bot imita a ${rivalActivo.nombre} y mueve sus piezas; tú mueves las tuyas y te marco la jugada recomendada en verde → amarillo. Es entrenamiento: no se guarda como partida real.`+
      (partidasRival.length<2?` Aún estoy aprendiendo el estilo de ${rivalActivo.nombre} (solo ${partidasRival.length} partida(s) guardada(s)), así que de momento juega de forma genérica razonable.`:"")
