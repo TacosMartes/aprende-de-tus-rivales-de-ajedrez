@@ -33,27 +33,22 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
    otra cosa, y al mover el bot-rival responde y marca la siguiente.
    El entrenamiento **no se guarda** como partida real, así que no
    contamina el aprendizaje sobre ese rival.
-7. El bot **no se queda en bucle ni sacrifica sin motivo** (ni en
-   Aprender ni cuando mueve tus piezas): penaliza repetir posiciones,
-   vaivenes de la misma pieza entre dos casillas y jaques inútiles
-   repetidos, y busca variar de plan y progresar: traer otra pieza,
-   avanzar peones, cambiar de flanco, recortar el espacio/escapadas
-   del rey rival y empujarle al borde, y acercar tu rey en los
-   finales. No regala material si no hay mate, ganancia clara o
-   coronación a cambio; ante una jugada segura parecida, elige la
-   segura. En Aprender, el bot-rival tampoco se limita a defenderse:
-   ataca, captura lo que dejes colgado y da jaques útiles, sin regalar
-   piezas. En finales con pocas piezas busca varias jugadas por
-   delante, así en un final de dama contra rey encierra al rey y llega
-   al mate en vez de repetir jaques adelante/atrás. También
-   **defiende el mate**: si el rival amenaza jaque mate en la
-   siguiente, el panel avisa y la jugada recomendada (o la que el bot
-   juega con tus piezas) es la defensa —salir del jaque, bloquear,
-   capturar al atacante, defender la casilla de mate o crear una
-   casilla de escape—; descarta jugadas que permitan mate en 1 o mate
-   forzado en 2 si hay alternativa, y si el mate parece inevitable lo
-   dice («esta es la que más aguanta») en vez de recomendar como si
-   nada.
+7. El bot piensa con un **motor de búsqueda** (minimax alfa-beta con
+   profundización iterativa y límite de tiempo, evaluación material y
+   posicional en centipeones y búsqueda de capturas hasta cerrar el
+   intercambio): no sacrifica piezas sin mate forzado o ganancia clara,
+   no permite un mate evitable si hay defensa (y si es inevitable lo
+   dice: «esta es la que más aguanta») y no entra en bucle repitiendo
+   posiciones. Lo aprendido de cada rival —apertura principal,
+   respuestas que te funcionaron y **patrones de mate** que ha dado o
+   recibido (pasillo, dama apoyada, caballo…), si aprovecha el mate en
+   1 y cómo se defiende cuando le amenazas mate, todo calculado
+   reproduciendo sus partidas guardadas— solo desempata entre jugadas
+   de evaluación parecida (±35 centipeones como máximo): nunca manda
+   sobre el material ni sobre el mate. Si amenaza mate, el panel avisa
+   y nombra el patrón solo si consta en sus partidas. En Aprender, el
+   bot-rival imita la jugada que ese rival hizo en esa posición exacta;
+   si no consta, juega con el motor sin regalar material ni mate.
 
 ## Tecnología
 
