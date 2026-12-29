@@ -67,7 +67,7 @@
       <li>Elige contra qué rival vas a jugar. Al empezar la partida te preguntará <b>¿juegas con blancas o con negras?</b> y no empieza hasta que elijas tu color.</li>
       <li><b>Primera partida contra ese rival:</b> mueve aquí <b>todas</b> las piezas, las tuyas y las de tu rival, registrando la partida real. El bot sabe qué pieza mueve cada uno.</li>
       <li>Al terminar, guarda el resultado. La partida queda guardada en ese rival, en tu cuenta.</li>
-      <li><b>En las siguientes partidas</b> (aunque recargues la página): tú mueves solo tus piezas y el bot mueve las de tu rival imitando lo que ha aprendido de él, mientras te sugiere movimientos para vencerle.</li>
+      <li><b>En las siguientes partidas</b> (aunque recargues la página): tú mueves solo las piezas de tu rival, tal como las mueve él en la partida real, y el bot mueve automáticamente tus piezas buscando la mejor jugada para vencerle, aprendiendo de las partidas guardadas contra él.</li>
     </ol>
     <p class="pequeno" id="estado-sesion"></p>
     <button id="cerrar-sesion" class="secundario" hidden>Cerrar sesión</button>
@@ -125,9 +125,10 @@ let tablero=[],turno="blancas",seleccion=null,historial=[],enroque={},alPaso=nul
 let botPensando=false,reproduciendo=false;
 let miColor=null; // se elige al empezar cada partida; sin elección no se juega
 // Regla de Ian: primera partida contra un rival = mueves todas las piezas;
-// si ese rival ya tiene partidas guardadas en tu cuenta, el bot mueve las
-// suyas. Se decide con los datos guardados, no con el navegador: recargar
-// la página no reinicia el modo.
+// si ese rival ya tiene partidas guardadas en tu cuenta, tú mueves solo las
+// piezas del rival (como las juega él en la partida real) y el bot mueve
+// automáticamente las tuyas para intentar vencerle. Se decide con los datos
+// guardados, no con el navegador: recargar la página no reinicia el modo.
 const modoBot=()=>partidasRival.length>=1;
 
 function cabeceras(){return tokenGoogle?{"Authorization":"Bearer "+tokenGoogle,"Content-Type":"application/json"}
@@ -240,7 +241,7 @@ async function elegirRival(r){
       ?`El bot ha aprendido de ${e.partidas} partida(s) contra ${r.nombre}. `+
        `Aperturas que más usa: ${e.aperturas_frecuentes.map(a=>a[0]+" ("+a[1]+")").join(", ")||"—"}. `+
        `Piezas que más mueve: ${e.piezas_que_mas_mueve.map(a=>a[0]+" ("+a[1]+")").join(", ")||"—"}.`
-      :`Primera partida contra ${r.nombre}: mueve tú todas las piezas registrando la partida real y guarda el resultado. En las siguientes, el bot moverá las piezas de ${r.nombre} imitando lo aprendido.`;
+      :`Primera partida contra ${r.nombre}: mueve tú todas las piezas registrando la partida real y guarda el resultado. En las siguientes, tú moverás solo las piezas de ${r.nombre} y el bot moverá las tuyas para intentar vencerle.`;
   }
   cargarRivales();preguntarColor();
   $("zona-partida").scrollIntoView({behavior:"smooth"});
@@ -332,102 +333,99 @@ function notacion(m,pieza){
 }
 
 /* ---------- Consejo del bot: aprende de las partidas de este rival ---------- */
-function consejoBot(){
-  
-  if(turno!==miColor)
-    return {texto:modoBot()
-      ?`🤖 Turno de ${rivalActivo.nombre} (${turno}): el bot está moviendo su pieza imitando cómo juega.`
-      :`Turno de ${rivalActivo.nombre} (${turno}). Primera partida: mueve tú también su pieza aquí cuando la mueva en la partida real.`};
-  const legales=movimientosLegales(miColor);
-  if(!legales.length)return{texto:enJaque(tablero,miColor)?"Jaque mate. Guarda el resultado abajo.":"Tablas por rey ahogado."};
-  const secuencia=historial.map(h=>h.notacion);
-  // 1) Qué suele hacer el rival desde esta misma posición (secuencia idéntica).
-  const siguientesRival={},respuestasGanadoras={};
-  for(const partida of partidasRival){
-    const movs=partida.movimientos.map(m=>m.notacion);
-    if(secuencia.every((n,i)=>movs[i]===n)){
-      const sig=partida.movimientos[secuencia.length];
-      if(sig&&sig.color!==miColor)siguientesRival[sig.notacion]=(siguientesRival[sig.notacion]||0)+1;
-      const miSig=partida.movimientos[secuencia.length];
-      if(miSig&&miSig.color===miColor)
-        respuestasGanadoras[miSig.notacion]=(respuestasGanadoras[miSig.notacion]||0)+(partida.resultado==="gane"?2:partida.resultado==="perdi"?-2:0);
-    }
-  }
-  // 2) Puntúa cada movimiento legal tuyo.
-  let mejor=null;
-  for(const m of legales){
-    const pieza=tablero[m.de[0]][m.de[1]].pieza;
-    const nota=notacion(m,pieza);let puntos=0;const motivos=[];
-    if(m.captura){puntos+=VALOR[m.captura]*10;motivos.push("capturas "+m.captura)}
-    const copia=aplicarEnCopia(tablero,m);
-    if(enJaque(copia,turno==="blancas"?"negras":"blancas")){puntos+=15;motivos.push("das jaque")}
-    if(m.a[0]>=3&&m.a[0]<=4&&m.a[1]>=3&&m.a[1]<=4){puntos+=4;motivos.push("controlas el centro")}
-    if((pieza==="caballo"||pieza==="alfil")&&historial.length<12){puntos+=3;motivos.push("desarrollas una pieza")}
-    if(m.enroque){puntos+=8;motivos.push("enrocas y proteges tu rey")}
-    if(respuestasGanadoras[nota]){puntos+=respuestasGanadoras[nota]*12;
-      motivos.push(respuestasGanadoras[nota]>0?"esta respuesta ya te hizo ganar contra este rival":"ojo: esta respuesta ya te hizo perder contra este rival")}
-    // Evita dejar una pieza valiosa donde el rival suele capturar.
-    const destino=nombreCasilla(m.a[0],m.a[1]);
-    if(VALOR[pieza]>=3&&atacada(copia,m.a[0],m.a[1],miColor==="blancas"?"negras":"blancas")&&!m.captura)
-      puntos-=VALOR[pieza]*4;
-    if(!mejor||puntos>mejor.puntos)mejor={m,nota,puntos,motivos,destino};
-  }
-  const prediccion=Object.entries(siguientesRival).sort((a,b)=>b[1]-a[1])[0];
-  let texto=partidasRival.length
-    ?`🤖 Contra ${rivalActivo.nombre} te recomiendo ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`
-    :`🤖 Primera partida contra ${rivalActivo.nombre}: de momento te recomiendo ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`;
-  if(mejor.motivos.length)texto+=" porque "+mejor.motivos.join(", ")+".";
-  if(prediccion)texto+=`\n👀 En esta posición, ${rivalActivo.nombre} suele responder ${prediccion[0]} (${prediccion[1]} vez/veces). Prepárate.`;
-  return {texto,sugerido:mejor.m};
-}
-
-/* ---------- El bot mueve las piezas del rival (desde la 2ª partida) ---------- */
-function movimientoDelBot(){
-  const colorRival=miColor==="blancas"?"negras":"blancas";
-  const legales=movimientosLegales(colorRival);
-  if(!legales.length)return null;
-  const secuencia=historial.map(h=>h.notacion);
-  // 1) Imita lo aprendido: qué hizo este rival tras esta misma secuencia.
-  const aprendidos={};
+// Qué suele hacer el rival desde esta misma posición (secuencia idéntica).
+function prediccionRival(){
+  const secuencia=historial.map(h=>h.notacion),siguientes={};
   for(const partida of partidasRival){
     const movs=partida.movimientos;
     if(secuencia.every((n,i)=>movs[i]?.notacion===n)){
       const sig=movs[secuencia.length];
-      if(sig&&sig.color===colorRival)aprendidos[sig.de+"-"+sig.a]=(aprendidos[sig.de+"-"+sig.a]||0)+1;
+      if(sig&&sig.color!==miColor)siguientes[sig.notacion]=(siguientes[sig.notacion]||0)+1;
     }
   }
-  // 2) Si no hay secuencia igual: movimientos que este rival suele hacer.
-  const frecuentes={};
-  for(const partida of partidasRival)
-    for(const m of partida.movimientos)
-      if(m.color===colorRival)frecuentes[m.de+"-"+m.a]=(frecuentes[m.de+"-"+m.a]||0)+1;
+  return Object.entries(siguientes).sort((a,b)=>b[1]-a[1])[0]||null;
+}
+// La mejor jugada con TUS piezas: es la que el bot juega por ti desde la
+// 2ª partida (y la que te recomienda en la primera). Aprende de las
+// partidas guardadas contra este rival: respuestas que ya te hicieron
+// ganar o perder en esta misma secuencia y jugadas tuyas frecuentes en
+// partidas ganadas o perdidas contra él.
+function mejorMovimientoMio(){
+  const legales=movimientosLegales(miColor);
+  if(!legales.length)return null;
+  const secuencia=historial.map(h=>h.notacion);
+  const respuestasGanadoras={},frecuenciaMia={};
+  for(const partida of partidasRival){
+    const movs=partida.movimientos;
+    if(secuencia.every((n,i)=>movs[i]?.notacion===n)){
+      const miSig=movs[secuencia.length];
+      if(miSig&&miSig.color===miColor)
+        respuestasGanadoras[miSig.notacion]=(respuestasGanadoras[miSig.notacion]||0)+(partida.resultado==="gane"?2:partida.resultado==="perdi"?-2:0);
+    }
+    for(const m of movs)
+      if(m.color===miColor)
+        frecuenciaMia[m.de+"-"+m.a]=(frecuenciaMia[m.de+"-"+m.a]||0)+(partida.resultado==="gane"?1:partida.resultado==="perdi"?-1:0);
+  }
   let mejor=null;
   for(const m of legales){
     const pieza=tablero[m.de[0]][m.de[1]].pieza;
-    const clave=nombreCasilla(m.de[0],m.de[1])+"-"+nombreCasilla(m.a[0],m.a[1]);
-    let puntos=Math.random()*2; // un poco de variedad, como una persona
-    if(aprendidos[clave])puntos+=100+aprendidos[clave]*20;      // imita su jugada aprendida
-    else if(frecuentes[clave])puntos+=Math.min(frecuentes[clave],5)*6; // suele mover así
-    if(m.captura)puntos+=VALOR[m.captura]*10;
+    const nota=notacion(m,pieza);let puntos=Math.random()*0.5;const motivos=[];
+    if(m.captura){puntos+=VALOR[m.captura]*10;motivos.push("captura "+m.captura)}
     const copia=aplicarEnCopia(tablero,m);
-    if(enJaque(copia,miColor))puntos+=15;
-    if(m.a[0]>=3&&m.a[0]<=4&&m.a[1]>=3&&m.a[1]<=4)puntos+=4;
-    if((pieza==="caballo"||pieza==="alfil")&&historial.length<12)puntos+=3;
-    if(m.enroque)puntos+=8;
-    if(VALOR[pieza]>=3&&atacada(copia,m.a[0],m.a[1],miColor)&&!m.captura)
+    if(enJaque(copia,miColor==="blancas"?"negras":"blancas")){puntos+=15;motivos.push("da jaque")}
+    if(m.a[0]>=3&&m.a[0]<=4&&m.a[1]>=3&&m.a[1]<=4){puntos+=4;motivos.push("controla el centro")}
+    if((pieza==="caballo"||pieza==="alfil")&&historial.length<12){puntos+=3;motivos.push("desarrolla una pieza")}
+    if(m.enroque){puntos+=8;motivos.push("enroca y protege tu rey")}
+    if(respuestasGanadoras[nota]){puntos+=respuestasGanadoras[nota]*12;
+      motivos.push(respuestasGanadoras[nota]>0?"esta respuesta ya te hizo ganar contra este rival":"ojo: esta respuesta ya te hizo perder contra este rival")}
+    const frec=frecuenciaMia[nombreCasilla(m.de[0],m.de[1])+"-"+nombreCasilla(m.a[0],m.a[1])]||0;
+    if(frec>0){puntos+=Math.min(frec,4)*3;motivos.push("es una jugada que te ha funcionado contra este rival")}
+    else if(frec<0)puntos+=Math.max(frec,-4)*3;
+    // Evita dejar una pieza valiosa donde el rival puede capturar.
+    if(VALOR[pieza]>=3&&atacada(copia,m.a[0],m.a[1],miColor==="blancas"?"negras":"blancas")
+       &&(!m.captura||VALOR[pieza]>VALOR[m.captura]+1))
       puntos-=VALOR[pieza]*4;
-    if(!mejor||puntos>mejor.puntos)mejor={m,puntos};
+    if(!mejor||puntos>mejor.puntos)
+      mejor={m,nota,puntos,motivos,destino:nombreCasilla(m.a[0],m.a[1])};
   }
-  return mejor.m;
+  return mejor;
+}
+function consejoBot(){
+  if(turno!==miColor){
+    if(modoBot()){
+      let texto=`♟️ Mueve tú las piezas de ${rivalActivo.nombre} (${turno}), tal como las mueva él en la partida real. En cuanto muevas, el bot responderá moviendo tus piezas para intentar vencerle.`;
+      const prediccion=prediccionRival();
+      if(prediccion)texto+=`\n👀 En esta posición, ${rivalActivo.nombre} suele jugar ${prediccion[0]} (${prediccion[1]} vez/veces).`;
+      return {texto};
+    }
+    return {texto:`Turno de ${rivalActivo.nombre} (${turno}). Primera partida: mueve tú también su pieza aquí cuando la mueva en la partida real.`};
+  }
+  const mejor=mejorMovimientoMio();
+  if(!mejor)return{texto:enJaque(tablero,miColor)?"Jaque mate. Guarda el resultado abajo.":"Tablas por rey ahogado."};
+  let texto=modoBot()
+    ?`🤖 El bot mueve tus piezas contra ${rivalActivo.nombre}: juega ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`
+    :partidasRival.length
+      ?`🤖 Contra ${rivalActivo.nombre} te recomiendo ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`
+      :`🤖 Primera partida contra ${rivalActivo.nombre}: de momento te recomiendo ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`;
+  if(mejor.motivos.length)texto+=" porque "+mejor.motivos.join(", ")+".";
+  return {texto,sugerido:mejor.m};
+}
+
+/* ---------- El bot mueve TUS piezas (desde la 2ª partida) ---------- */
+// Tú solo mueves las piezas del rival; el bot responde con las tuyas
+// eligiendo la mejor jugada que puede para vencer a ese rival.
+function movimientoDelBot(){
+  const mejor=mejorMovimientoMio();
+  return mejor?mejor.m:null;
 }
 function quizasMueveBot(){
   if(reproduciendo||botPensando||!rivalActivo||!modoBot())return;
-  if(turno===miColor)return;
+  if(turno!==miColor)return; // el bot solo mueve tus piezas
   if(!movimientosLegales(turno).length)return;
   botPensando=true;dibujar();
   setTimeout(()=>{
     botPensando=false;
-    if(turno!==miColor){const m=movimientoDelBot();if(m)hacerMovimiento(m);else dibujar()}
+    if(turno===miColor){const m=movimientoDelBot();if(m)hacerMovimiento(m);else dibujar()}
   },650);
 }
 
@@ -454,9 +452,11 @@ function dibujar(){
     cont.append(div);
   }
   $("modo-partida").textContent=modoBot()
-    ?`🤖 Modo bot: ${rivalActivo.nombre} ya tiene ${partidasRival.length} partida(s) guardada(s) en tu cuenta, así que el bot mueve sus piezas imitando cómo juega. Tú mueves solo las tuyas.`
-    :`✍️ Primera partida contra ${rivalActivo.nombre}: mueves tú todas las piezas, registrando la partida real. Al guardarla, en las siguientes el bot moverá las de ${rivalActivo.nombre}.`;
-  const quien=turno===miColor?"tu turno":(modoBot()?"turno del bot por "+rivalActivo.nombre:"turno de "+rivalActivo.nombre+" (lo mueves tú)");
+    ?`🤖 Modo bot: ${rivalActivo.nombre} ya tiene ${partidasRival.length} partida(s) guardada(s) en tu cuenta. Tú mueves solo las piezas de ${rivalActivo.nombre}, como las juegue él en la partida real, y el bot mueve automáticamente las tuyas para intentar vencerle.`
+    :`✍️ Primera partida contra ${rivalActivo.nombre}: mueves tú todas las piezas, registrando la partida real. Al guardarla, en las siguientes tú moverás solo las de ${rivalActivo.nombre} y el bot moverá las tuyas.`;
+  const quien=turno===miColor
+    ?(modoBot()?"turno del bot con tus piezas":"tu turno")
+    :(modoBot()?"mueve tú las piezas de "+rivalActivo.nombre:"turno de "+rivalActivo.nombre+" (lo mueves tú)");
   $("turno").textContent=`Mueven las ${turno}: ${quien}.`+(enJaque(tablero,turno)?" ¡Jaque!":"");
   $("historial").innerHTML=historial.length
     ?historial.map((h,i)=>`${i+1}. ${h.quien==="yo"?"Tú":rivalActivo.nombre}: ${h.notacion}`).join("<br>")
@@ -464,7 +464,7 @@ function dibujar(){
 }
 function tocar(f,c){
   if(!miColor||botPensando)return;
-  if(modoBot()&&turno!==miColor)return; // las piezas del rival las mueve el bot
+  if(modoBot()&&turno===miColor)return; // tus piezas las mueve el bot; tú solo mueves las del rival
   if(seleccion){
     const m=movimientosPieza(tablero,seleccion[0],seleccion[1]).find(m=>m.a[0]===f&&m.a[1]===c);
     if(m)return hacerMovimiento(m);
@@ -507,10 +507,12 @@ $("color-blancas").onclick=()=>empezarPartida("blancas");
 $("color-negras").onclick=()=>empezarPartida("negras");
 $("nueva-partida").onclick=preguntarColor;
 $("deshacer").onclick=()=>{
-  // Rehace la partida sin el último movimiento (en modo bot, sin tu
-  // movimiento y la respuesta del bot, para que puedas jugar otro).
+  // Rehace la partida sin el último movimiento (en modo bot, sin la
+  // jugada del rival que moviste tú y la respuesta del bot con tus
+  // piezas, para que puedas registrar otra jugada del rival).
+  if(botPensando)return;
   let quitar=1;
-  if(modoBot()&&historial.length>=2&&historial[historial.length-1].quien==="rival")quitar=2;
+  if(modoBot()&&historial.length>=2&&historial[historial.length-1].quien==="yo")quitar=2;
   const movs=historial.slice(0,-quitar);posicionInicial();reproduciendo=true;
   for(const h of movs){
     const de=[8-h.de[1], "abcdefgh".indexOf(h.de[0])], a=[8-h.a[1], "abcdefgh".indexOf(h.a[0])];

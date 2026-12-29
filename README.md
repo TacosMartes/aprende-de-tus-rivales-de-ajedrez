@@ -9,10 +9,12 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
    el bot sabe qué pieza mueve cada uno.
 4. Al terminar guardas el resultado: la partida queda guardada en ese rival.
 5. **En las siguientes partidas** (aunque recargues la página, porque el
-   modo sale de las partidas guardadas en tu cuenta) tú mueves solo tus
-   piezas y **el bot mueve las de tu rival**, imitando lo aprendido de él
-   (qué hizo tras la misma secuencia, qué movimientos suele hacer), y te
-   sugiere el movimiento para vencerle, marcando la casilla en amarillo.
+   modo sale de las partidas guardadas en tu cuenta) tú mueves solo las
+   piezas de tu rival, tal como las juega él en la partida real, y **el
+   bot mueve automáticamente tus piezas** buscando la mejor jugada para
+   vencerle: aprende de las partidas guardadas contra ese rival (qué
+   respuestas ya te hicieron ganar o perder y qué jugadas te han
+   funcionado contra él) y explica por qué mueve eso.
 
 ## Tecnología
 
