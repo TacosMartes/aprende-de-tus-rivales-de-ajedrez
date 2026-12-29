@@ -21,6 +21,16 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
    partida, y la anticipa preparando la respuesta que mejor te ha ido
    contra esa entrada. Si una entrada aún no se ha repetido, dice que
    sigue aprendiendo su apertura en vez de inventarla.
+6. **🎓 Modo Aprender:** en la ficha de un rival, el botón «Aprender»
+   abre un entrenamiento contra él: eliges tu color, el bot juega como
+   si fuera ese rival (imita su apertura principal y sus respuestas
+   habituales según las partidas guardadas; si aún tiene pocas, juega
+   de forma genérica razonable y lo avisa) y tú mueves tus piezas. En
+   tu turno te marca en el tablero la jugada recomendada (casilla verde
+   → casilla amarilla) y te explica por qué; puedes seguirla o mover
+   otra cosa, y al mover el bot-rival responde y marca la siguiente.
+   El entrenamiento **no se guarda** como partida real, así que no
+   contamina el aprendizaje sobre ese rival.
 
 ## Tecnología
 
