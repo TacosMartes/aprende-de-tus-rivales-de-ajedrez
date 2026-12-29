@@ -2,7 +2,7 @@
 
 Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
 
-1. Creas el perfil de tu rival y escribes cómo juega.
+1. Pones a qué rival te estás enfrentando (solo su nombre); la mini IA aprende sobre esa persona con las partidas guardadas.
 2. Eliges contra qué rival vas a jugar y de qué color juegas tú.
 3. Durante la partida real, mueves en el tablero **todas** las piezas
    (las tuyas y las de tu rival), así el bot sabe qué pieza mueve cada uno.

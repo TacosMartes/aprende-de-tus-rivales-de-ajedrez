@@ -38,7 +38,7 @@
   <section>
     <h2>📖 Mini guía</h2>
     <ol>
-      <li>Crea el perfil de tu rival y escribe cómo juega (agresivo, defensivo, siempre abre igual…).</li>
+      <li>Pon a qué rival te estás enfrentando: solo su nombre. La mini IA irá aprendiendo sobre esa persona con las partidas que guardes.</li>
       <li>Elige contra qué rival vas a jugar y de qué color juegas tú.</li>
       <li>En la partida real, mueve aquí <b>todas</b> las piezas: las tuyas y las de tu rival. El bot sabe qué pieza mueve cada uno.</li>
       <li>Al terminar, guarda el resultado. La partida queda guardada en ese rival.</li>
@@ -51,7 +51,6 @@
   <section>
     <h2>👤 Tus rivales</h2>
     <label>Nombre del rival<input id="nombre-rival" placeholder="Ej.: Mi primo, Ana, el de clase…"></label>
-    <label>¿Cómo juega?<textarea id="como-juega" rows="2" placeholder="Ej.: ataca siempre con la dama, se olvida de defender el rey…"></textarea></label>
     <button id="crear-rival">➕ Crear rival</button>
     <div id="lista-rivales"></div>
   </section>
@@ -129,9 +128,8 @@ async function cargarRivales(){
   const lista=$("lista-rivales");lista.innerHTML=rivales.length?"":"<p class='pequeno'>Aún no tienes rivales. Crea el primero arriba.</p>";
   for(const r of rivales){
     const div=document.createElement("div");div.className="rival"+(rivalActivo?.id===r.id?" activo":"");
-    div.innerHTML=`<b></b> <span class="pequeno">(${r.num_partidas} partidas guardadas)</span><br><span class="pequeno"></span>`;
+    div.innerHTML=`<b></b> <span class="pequeno">(${r.num_partidas} partidas guardadas)</span>`;
     div.querySelector("b").textContent=r.nombre;
-    div.querySelectorAll(".pequeno")[1].textContent=r.como_juega||"";
     const fila=document.createElement("div");fila.className="fila";
     const jugar=document.createElement("button");jugar.textContent="♟️ Jugar contra este rival";
     jugar.onclick=()=>elegirRival(r);
@@ -148,8 +146,8 @@ $("crear-rival").onclick=async()=>{
   if(!nombre) return alert("Ponle un nombre al rival.");
   try{
     await api("/api/rivales",{method:"POST",body:JSON.stringify(
-      {nombre,como_juega:$("como-juega").value.trim()})});
-    $("nombre-rival").value="";$("como-juega").value="";cargarRivales();
+      {nombre})});
+    $("nombre-rival").value="";cargarRivales();
   }catch(e){alert(e.message)}
 };
 async function elegirRival(r){
