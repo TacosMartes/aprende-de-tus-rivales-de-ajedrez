@@ -14,7 +14,9 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
    bot mueve automáticamente tus piezas** buscando la mejor jugada para
    vencerle: aprende de las partidas guardadas contra ese rival (qué
    respuestas ya te hicieron ganar o perder y qué jugadas te han
-   funcionado contra él) y explica por qué mueve eso. También aprende la
+   funcionado contra él), mira la respuesta inmediata del rival para no
+   dejar piezas valiosas colgadas ni permitir mate, penaliza las jugadas
+   que ya le hicieron perder contra ese rival y explica por qué mueve eso. También aprende la
    **apertura/entrada principal de cada rival** (con blancas y con negras,
    calculada desde sus partidas guardadas, así que se actualiza sola con
    cada partida nueva): la muestra en la ficha del rival y al empezar la
@@ -40,7 +42,7 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
   ordenador, **SQLite** (`ajedrez.db`) con las mismas tablas
   relacionadas por el rival y por la cuenta.
 - **HTML/CSS/JavaScript** para el tablero (`index.html`), con movimientos
-  legales, jaque, enroque, captura al paso y coronación automática a dama.
+  legales, jaque, enroque, captura al paso y coronación con selector de pieza (reina, torre, alfil o caballo; el bot elige la suya) y sin movimiento extra al coronar.
 
 ## Ejecutarlo en tu ordenador
 

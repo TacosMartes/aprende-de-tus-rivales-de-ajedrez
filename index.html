@@ -44,6 +44,12 @@
   .rec-destino::after{content:"➜";position:absolute;right:2px;top:0;font-size:3.2cqw;color:#7a5200;font-weight:900;line-height:1}
   .blanca{color:#fff;text-shadow:0 0 3px #000,0 2px 2px #000}
   .negra{color:#111;text-shadow:0 0 2px #fff8}
+  #selector-coronacion{background:#2e3a24;border:1px solid #7aa653;border-radius:12px;
+    padding:12px;margin:12px auto;max-width:520px;text-align:center}
+  #selector-coronacion[hidden]{display:none}
+  #opciones-coronacion{justify-content:center}
+  .opcion-coronacion{font-size:2.6rem;line-height:1;padding:8px 18px;
+    font-family:"Segoe UI Symbol","Noto Sans Symbols 2","DejaVu Sans",sans-serif}
   #historial{max-height:180px;overflow:auto;background:#171a21;border-radius:10px;padding:10px}
   #consejo{background:#2e3a24;border:1px solid #7aa653;border-radius:12px;padding:12px;white-space:pre-line}
   .pequeno{color:#b9c0d4;font-size:.9rem}
@@ -81,6 +87,7 @@
       <li><b>En las siguientes partidas</b> (aunque recargues la página): tú mueves solo las piezas de tu rival, tal como las mueve él en la partida real, y el bot mueve automáticamente tus piezas buscando la mejor jugada para vencerle, aprendiendo de las partidas guardadas contra él.</li>
       <li><b>🎓 Modo Aprender:</b> pulsa «Aprender» en un rival y entrena contra él sin partida real: el bot juega como si fuera ese rival (imita su apertura y sus respuestas habituales) y tú mueves tus piezas. En tu turno te marca en el tablero la jugada recomendada (casilla verde → casilla amarilla) y te explica por qué; puedes seguirla o mover otra cosa. El entrenamiento no se guarda como partida del rival.</li>
       <li>El bot aprende la <b>apertura/entrada principal</b> de cada rival (con blancas y con negras): la verás en su ficha y al empezar la partida, se actualiza sola con cada partida que guardes, y el bot la anticipa preparando la respuesta que mejor te ha ido contra ella.</li>
+      <li>Al <b>coronar</b> un peón, la web te pregunta a qué pieza corona (reina, torre, alfil o caballo). Coronar es la jugada: después pasa el turno al otro, sin movimiento extra.</li>
     </ol>
     <p class="pequeno" id="estado-sesion"></p>
     <button id="cerrar-sesion" class="secundario" hidden>Cerrar sesión</button>
@@ -114,6 +121,11 @@
     <p id="perfil-apertura" class="pequeno"></p>
     <p id="turno"></p>
     <div id="tablero"></div>
+    <div id="selector-coronacion" hidden>
+      <p><b>👑 ¿A qué pieza corona?</b></p>
+      <div id="opciones-coronacion" class="fila"></div>
+      <p><button id="cancelar-coronacion" class="secundario">Cancelar</button></p>
+    </div>
     <h3>🤖 Consejo del bot</h3>
     <div id="consejo">Elige un rival y empieza la partida.</div>
     <h3>Movimientos</h3>
@@ -143,6 +155,9 @@ let botPensando=false,reproduciendo=false;
 let miColor=null; // se elige al empezar cada partida; sin elección no se juega
 let modoAprender=false; // entrenamiento: el bot imita al rival y tú mueves tus piezas
 let recomendacionCache=null,ultimaJugadaBotRival=null;
+let coronacionPendiente=null; // jugadas de coronación esperando que Ian elija pieza
+let mejorCache=null; // la evaluación con respuesta del rival se cachea por posición
+let generacionBot=0,botProgramado=null; // evita movimientos extra del bot programados antes
 // Regla de Ian: primera partida contra un rival = mueves todas las piezas;
 // si ese rival ya tiene partidas guardadas en tu cuenta, tú mueves solo las
 // piezas del rival (como las juega él en la partida real) y el bot mueve
@@ -299,6 +314,7 @@ $("crear-rival").onclick=async()=>{
   }catch(e){alert(e.message)}
 };
 async function elegirRival(r,aprender=false){
+  invalidarBotProgramado();ocultarSelectorCoronacion();
   rivalActivo=r;modoAprender=aprender;recomendacionCache=null;ultimaJugadaBotRival=null;
   $("zona-partida").hidden=false;
   $("titulo-partida").textContent=aprender
@@ -332,8 +348,14 @@ const dentro=(f,c)=>f>=0&&f<8&&c>=0&&c<8;
 function movimientosPieza(t,f,c,ignorarJaque=false){
   const p=t[f][c];if(!p)return[];
   const rival=p.color==="blancas"?"negras":"blancas",res=[];
-  const anade=(nf,nc,extra={})=>{if(dentro(nf,nc)&&t[nf][nc]?.color!==p.color)
-    res.push({de:[f,c],a:[nf,nc],captura:t[nf][nc]?.pieza||extra.captura||null,...extra})};
+  const anade=(nf,nc,extra={})=>{if(dentro(nf,nc)&&t[nf][nc]?.color!==p.color){
+    const base={de:[f,c],a:[nf,nc],captura:t[nf][nc]?.pieza||extra.captura||null,...extra};
+    // Coronación: una jugada por pieza posible. Quien mueve en la web
+    // elige en el selector; el bot elige la suya al puntuar.
+    if(p.pieza==="peon"&&(nf===0||nf===7))
+      for(const promocion of["dama","torre","alfil","caballo"])res.push({...base,promocion});
+    else res.push(base);
+  }};
   if(p.pieza==="peon"){
     const dir=p.color==="blancas"?-1:1,inicio=p.color==="blancas"?6:1;
     if(dentro(f+dir,c)&&!t[f+dir][c]){anade(f+dir,c);
@@ -375,7 +397,7 @@ function aplicarEnCopia(t,m){
   const[ff,fc]=m.de,[tf,tc]=m.a;let p=copia[ff][fc];
   copia[ff][fc]=null;
   if(m.alPaso)copia[ff][tc]=null;
-  if(p.pieza==="peon"&&(tf===0||tf===7))p={pieza:"dama",color:p.color}; // coronación automática a dama
+  if(p.pieza==="peon"&&(tf===0||tf===7))p={pieza:m.promocion||"dama",color:p.color};
   copia[tf][tc]=p;
   if(m.enroque==="corto"){copia[tf][5]=copia[tf][7];copia[tf][7]=null}
   if(m.enroque==="largo"){copia[tf][3]=copia[tf][0];copia[tf][0]=null}
@@ -401,16 +423,52 @@ function movimientosLegales(color){
 }
 function notacion(m,pieza){
   if(m.enroque)return m.enroque==="corto"?"O-O":"O-O-O";
-  return (pieza==="peon"?"":PIEZAS[pieza])+(m.captura?"x":"")+nombreCasilla(m.a[0],m.a[1]);
+  return (pieza==="peon"?"":PIEZAS[pieza])+(m.captura?"x":"")+nombreCasilla(m.a[0],m.a[1])
+    +(m.promocion?"="+PIEZAS[m.promocion]:"");
+}
+// Para aprender de partidas guardadas antes de existir el selector, una
+// coronación antigua guardada como «e8» equivale a «e8=♛».
+const claveNotacion=n=>(n||"").replace(/=[♛♜♝♞]$/,"");
+function materialEn(t,color){
+  let total=0;
+  for(const fila of t)for(const p of fila)if(p&&p.pieza!=="rey")
+    total+=p.color===color?VALOR[p.pieza]:-VALOR[p.pieza];
+  return total;
+}
+// Movimientos legales en una posición hipotética (para mirar la respuesta
+// inmediata del rival sin tocar la partida real).
+function movimientosLegalesEn(t,color,estado){
+  const alPasoGuardado=alPaso,enroqueGuardado=enroque;
+  if(estado){alPaso=estado.alPaso;enroque=estado.enroque}
+  const res=[];
+  for(let f=0;f<8;f++)for(let c=0;c<8;c++)
+    if(t[f][c]?.color===color)res.push(...movimientosPieza(t,f,c));
+  alPaso=alPasoGuardado;enroque=enroqueGuardado;
+  return res;
+}
+function estadoTrasMovimiento(m){
+  const copiaEnroque=JSON.parse(JSON.stringify(enroque));
+  const pieza=tablero[m.de[0]][m.de[1]];
+  if(pieza?.pieza==="rey")copiaEnroque[pieza.color]={corto:false,largo:false};
+  if(pieza?.pieza==="torre"){
+    if(m.de[1]===0)copiaEnroque[pieza.color].largo=false;
+    if(m.de[1]===7)copiaEnroque[pieza.color].corto=false;
+  }
+  const capturada=tablero[m.a[0]][m.a[1]];
+  if(capturada?.pieza==="torre"){
+    if(m.a[1]===0)copiaEnroque[capturada.color].largo=false;
+    if(m.a[1]===7)copiaEnroque[capturada.color].corto=false;
+  }
+  return {alPaso:m.doble?[(m.de[0]+m.a[0])/2,m.de[1]]:null,enroque:copiaEnroque};
 }
 
 /* ---------- Consejo del bot: aprende de las partidas de este rival ---------- */
 // Qué suele hacer el rival desde esta misma posición (secuencia idéntica).
 function prediccionRival(){
-  const secuencia=historial.map(h=>h.notacion),siguientes={};
+  const secuencia=historial.map(h=>claveNotacion(h.notacion)),siguientes={};
   for(const partida of partidasRival){
     const movs=partida.movimientos;
-    if(secuencia.every((n,i)=>movs[i]?.notacion===n)){
+    if(secuencia.every((n,i)=>claveNotacion(movs[i]?.notacion)===n)){
       const sig=movs[secuencia.length];
       if(sig&&sig.color!==miColor)siguientes[sig.notacion]=(siguientes[sig.notacion]||0)+1;
     }
@@ -423,16 +481,23 @@ function prediccionRival(){
 // ganar o perder en esta misma secuencia y jugadas tuyas frecuentes en
 // partidas ganadas o perdidas contra él.
 function mejorMovimientoMio(){
+  const claveCache=[miColor,turno,historial.map(h=>h.notacion).join(" "),
+    rivalActivo?.id,partidasRival.map(p=>p.id+p.resultado).join(","),
+    tablero.flat().map(p=>p?p.color[0]+p.pieza[0]:"..").join("")].join("|");
+  if(mejorCache?.clave===claveCache)return mejorCache.mejor;
   const legales=movimientosLegales(miColor);
   if(!legales.length)return null;
-  const secuencia=historial.map(h=>h.notacion);
+  const colorRival=miColor==="blancas"?"negras":"blancas";
+  const secuencia=historial.map(h=>claveNotacion(h.notacion));
   const respuestasGanadoras={},frecuenciaMia={};
   for(const partida of partidasRival){
     const movs=partida.movimientos;
-    if(secuencia.every((n,i)=>movs[i]?.notacion===n)){
+    if(secuencia.every((n,i)=>claveNotacion(movs[i]?.notacion)===n)){
       const miSig=movs[secuencia.length];
-      if(miSig&&miSig.color===miColor)
-        respuestasGanadoras[miSig.notacion]=(respuestasGanadoras[miSig.notacion]||0)+(partida.resultado==="gane"?2:partida.resultado==="perdi"?-2:0);
+      if(miSig&&miSig.color===miColor){
+        const clave=claveNotacion(miSig.notacion);
+        respuestasGanadoras[clave]=(respuestasGanadoras[clave]||0)+(partida.resultado==="gane"?2:partida.resultado==="perdi"?-2:0);
+      }
     }
     for(const m of movs)
       if(m.color===miColor)
@@ -440,47 +505,85 @@ function mejorMovimientoMio(){
   }
   // Anticipa la apertura/entrada principal del rival: respuestas tuyas
   // contra esa entrada concreta que ya te hicieron ganar o perder.
-  const colorRival=miColor==="blancas"?"negras":"blancas";
   const perfilColor=perfilAperturas()[colorRival];
   const respuestasContraPrincipal={};
   if(perfilColor.suficiente&&historial.length<10){
-    const principal=perfilColor.principal.jugadas.join(" ");
+    const principal=perfilColor.principal.jugadas.map(claveNotacion).join(" ");
     for(const partida of partidasRival){
       if(partida.mi_color!==miColor)continue;
-      if(aperturaDePartida(partida).join(" ")!==principal)continue;
+      if(aperturaDePartida(partida).map(claveNotacion).join(" ")!==principal)continue;
       const miSig=partida.movimientos[historial.length];
-      if(miSig&&miSig.color===miColor)
-        respuestasContraPrincipal[miSig.notacion]=(respuestasContraPrincipal[miSig.notacion]||0)
+      if(miSig&&miSig.color===miColor){
+        const clave=claveNotacion(miSig.notacion);
+        respuestasContraPrincipal[clave]=(respuestasContraPrincipal[clave]||0)
           +(partida.resultado==="gane"?2:partida.resultado==="perdi"?-2:0);
+      }
     }
   }
+  const materialAntes=materialEn(tablero,miColor);
   let mejor=null;
   for(const m of legales){
     const pieza=tablero[m.de[0]][m.de[1]].pieza;
-    const nota=notacion(m,pieza);let puntos=Math.random()*0.5;const motivos=[];
-    if(m.captura){puntos+=VALOR[m.captura]*10;motivos.push("captura "+m.captura)}
+    const nota=notacion(m,pieza),clave=claveNotacion(nota);
+    const motivos=[];
     const copia=aplicarEnCopia(tablero,m);
-    if(enJaque(copia,miColor==="blancas"?"negras":"blancas")){puntos+=15;motivos.push("da jaque")}
+    const estado=estadoTrasMovimiento(m);
+    const respuestas=movimientosLegalesEn(copia,colorRival,estado);
+    let puntos;
+    if(!respuestas.length){
+      if(enJaque(copia,colorRival)){puntos=1000;motivos.push("es jaque mate")}
+      else{puntos=-60;motivos.push("ojo: deja al rival ahogado (tablas)")}
+    }else{
+      // Mira la respuesta inmediata del rival y quédate con el peor caso:
+      // así no cuelga piezas valiosas ni permite mate en la siguiente.
+      let peor=Infinity,mateEnContra=false;
+      for(const r of respuestas){
+        const trasRespuesta=aplicarEnCopia(copia,r);
+        let valor=materialEn(trasRespuesta,miColor)*10;
+        if(enJaque(trasRespuesta,miColor)
+           &&!movimientosLegalesEn(trasRespuesta,miColor,
+                {alPaso:r.doble?[(r.de[0]+r.a[0])/2,r.de[1]]:null,enroque:estado.enroque}).length)
+          mateEnContra=true;
+        if(valor<peor)peor=valor;
+      }
+      puntos=mateEnContra?-1000:peor;
+      if(mateEnContra)motivos.push("ojo: permite jaque mate en la siguiente");
+    }
+    if(m.captura)motivos.push("captura "+m.captura);
+    if(m.promocion){
+      // Reina normalmente; caballo si da jaque y la reina no, y otra
+      // pieza si coronar a reina ahoga al rival (ya penalizado arriba).
+      puntos-=(VALOR[m.promocion]-3)*8;
+      motivos.push("corona a "+m.promocion);
+    }
+    if(enJaque(copia,colorRival)&&respuestas.length){puntos+=15;motivos.push("da jaque")}
     if(m.a[0]>=3&&m.a[0]<=4&&m.a[1]>=3&&m.a[1]<=4){puntos+=4;motivos.push("controla el centro")}
     if((pieza==="caballo"||pieza==="alfil")&&historial.length<12){puntos+=3;motivos.push("desarrolla una pieza")}
     if(m.enroque){puntos+=8;motivos.push("enroca y protege tu rey")}
-    if(respuestasGanadoras[nota]){puntos+=respuestasGanadoras[nota]*12;
-      motivos.push(respuestasGanadoras[nota]>0?"esta respuesta ya te hizo ganar contra este rival":"ojo: esta respuesta ya te hizo perder contra este rival")}
-    const contraPrincipal=respuestasContraPrincipal[nota]||0;
-    if(contraPrincipal>0){puntos+=contraPrincipal*10;
+    // Si una pieza tuya valiosa está atacada y esta jugada la salva
+    // (la retira, la defiende o bloquea), el material tras la respuesta
+    // del rival ya lo premia frente a jugadas que la dejan vendida.
+    if(puntos/10>=materialAntes-0.5&&materialAntes<materialEn(copia,miColor)+0.5
+       &&VALOR[pieza]>=3&&atacada(tablero,m.de[0],m.de[1],colorRival))
+      motivos.push("pone a salvo tu "+pieza+" atacada");
+    // Aprende de este rival: no repetir la jugada que ya te hizo perder
+    // contra él; reforzar la que te hizo ganar.
+    if(respuestasGanadoras[clave]){puntos+=respuestasGanadoras[clave]*20;
+      motivos.push(respuestasGanadoras[clave]>0?"esta respuesta ya te hizo ganar contra este rival":"ojo: esta respuesta ya te hizo perder contra este rival, mejor otra")}
+    const contraPrincipal=respuestasContraPrincipal[clave]||0;
+    if(contraPrincipal>0){puntos+=contraPrincipal*15;
       motivos.push("prepara la respuesta que mejor te ha ido contra su apertura principal ("+perfilColor.principal.jugadas.join(", ")+")")}
-    else if(contraPrincipal<0){puntos+=contraPrincipal*10;
+    else if(contraPrincipal<0){puntos+=contraPrincipal*15;
       motivos.push("ojo: contra su apertura principal esta respuesta ya te hizo perder")}
     const frec=frecuenciaMia[nombreCasilla(m.de[0],m.de[1])+"-"+nombreCasilla(m.a[0],m.a[1])]||0;
-    if(frec>0){puntos+=Math.min(frec,4)*3;motivos.push("es una jugada que te ha funcionado contra este rival")}
-    else if(frec<0)puntos+=Math.max(frec,-4)*3;
-    // Evita dejar una pieza valiosa donde el rival puede capturar.
-    if(VALOR[pieza]>=3&&atacada(copia,m.a[0],m.a[1],miColor==="blancas"?"negras":"blancas")
-       &&(!m.captura||VALOR[pieza]>VALOR[m.captura]+1))
-      puntos-=VALOR[pieza]*4;
-    if(!mejor||puntos>mejor.puntos)
+    if(frec>0){puntos+=Math.min(frec,6)*4;motivos.push("es una jugada que te ha funcionado contra este rival")}
+    else if(frec<0)puntos+=Math.max(frec,-6)*4;
+    // Sin variedad aleatoria: ante varias jugadas buenas, la más segura
+    // (desempate determinista por notación).
+    if(!mejor||puntos>mejor.puntos||(puntos===mejor.puntos&&nota<mejor.nota))
       mejor={m,nota,puntos,motivos,destino:nombreCasilla(m.a[0],m.a[1])};
   }
+  mejorCache={clave:claveCache,mejor};
   return mejor;
 }
 function consejoBot(){
@@ -539,13 +642,16 @@ function movimientoComoRival(){
   const colorRival=miColor==="blancas"?"negras":"blancas";
   const legales=movimientosLegales(colorRival);
   if(!legales.length)return null;
-  const secuencia=historial.map(h=>h.notacion);
+  const secuencia=historial.map(h=>claveNotacion(h.notacion));
   const enEstaPosicion={},frecuentes={},piezasFrecuentes={};
   for(const partida of partidasRival){
     const movs=partida.movimientos;
-    if(secuencia.every((n,i)=>movs[i]?.notacion===n)){
+    if(secuencia.every((n,i)=>claveNotacion(movs[i]?.notacion)===n)){
       const sig=movs[secuencia.length];
-      if(sig&&sig.color===colorRival)enEstaPosicion[sig.notacion]=(enEstaPosicion[sig.notacion]||0)+1;
+      if(sig&&sig.color===colorRival){
+        const clave=claveNotacion(sig.notacion);
+        enEstaPosicion[clave]=(enEstaPosicion[clave]||0)+1;
+      }
     }
     for(const m of movs)if(m.color===colorRival){
       frecuentes[m.de+"-"+m.a]=(frecuentes[m.de+"-"+m.a]||0)+1;
@@ -557,34 +663,51 @@ function movimientoComoRival(){
   let mejor=null;
   for(const m of legales){
     const pieza=tablero[m.de[0]][m.de[1]].pieza;
-    const nota=notacion(m,pieza);let puntos=Math.random()*0.5;
-    if(enEstaPosicion[nota])puntos+=60+enEstaPosicion[nota]*25; // su respuesta habitual aquí
+    const nota=notacion(m,pieza);let puntos=0;
+    if(enEstaPosicion[claveNotacion(nota)])puntos+=60+enEstaPosicion[claveNotacion(nota)]*25; // su respuesta habitual aquí
     if(perfilColor.suficiente&&jugadasRivalHechas<3
-       &&perfilColor.principal.jugadas[jugadasRivalHechas]===nota)
+       &&claveNotacion(perfilColor.principal.jugadas[jugadasRivalHechas])===claveNotacion(nota))
       puntos+=45; // su apertura/entrada principal
     puntos+=Math.min(frecuentes[nombreCasilla(m.de[0],m.de[1])+"-"+nombreCasilla(m.a[0],m.a[1])]||0,5)*4;
     puntos+=Math.min(piezasFrecuentes[pieza]||0,10)*0.6; // piezas que más mueve él
     if(m.captura)puntos+=VALOR[m.captura]*10;
+    if(m.promocion)puntos+=VALOR[m.promocion]*1.5; // reina, salvo caballo con jaque
     const copia=aplicarEnCopia(tablero,m);
-    if(enJaque(copia,miColor))puntos+=15;
+    const respuestas=movimientosLegalesEn(copia,miColor,estadoTrasMovimiento(m));
+    if(!respuestas.length&&enJaque(copia,miColor))puntos+=200; // jaque mate
+    else if(!respuestas.length)puntos-=60; // no ahogar: serían tablas
+    else if(enJaque(copia,miColor))puntos+=15;
     if(m.a[0]>=3&&m.a[0]<=4&&m.a[1]>=3&&m.a[1]<=4)puntos+=4;
     if((pieza==="caballo"||pieza==="alfil")&&historial.length<12)puntos+=3;
     if(m.enroque)puntos+=8;
-    if(VALOR[pieza]>=3&&atacada(copia,m.a[0],m.a[1],miColor)
-       &&(!m.captura||VALOR[pieza]>VALOR[m.captura]+1))
-      puntos-=VALOR[pieza]*4;
-    if(!mejor||puntos>mejor.puntos)mejor={m,nota,puntos};
+    const valorResultante=m.promocion?VALOR[m.promocion]:VALOR[pieza];
+    if(valorResultante>=3&&atacada(copia,m.a[0],m.a[1],miColor)
+       &&(!m.captura||valorResultante>VALOR[m.captura]+1))
+      puntos-=valorResultante*4;
+    if(!mejor||puntos>mejor.puntos||(puntos===mejor.puntos&&nota<mejor.nota))mejor={m,nota,puntos};
   }
   return mejor?mejor.m:null;
 }
+function invalidarBotProgramado(){
+  generacionBot++;botPensando=false;botProgramado=null;
+}
 function quizasMueveBot(){
-  if(reproduciendo||botPensando||!rivalActivo)return;
+  if(reproduciendo||botPensando||coronacionPendiente||!rivalActivo)return;
   const tocaBot=modoAprender?turno!==miColor:(modoBot()&&turno===miColor);
   if(!tocaBot)return;
   if(!movimientosLegales(turno).length)return;
+  // Una sola jugada del bot por turno: coronar es la jugada y pasa el
+  // turno al otro, sin movimiento extra. La clave impide programar dos
+  // veces el mismo turno y la generación cancela programaciones viejas
+  // (nueva partida, deshacer, cambiar de rival...).
+  const clave=[generacionBot,historial.length,turno,modoAprender,miColor,rivalActivo.id].join("|");
+  if(botProgramado===clave)return;
+  botProgramado=clave;
+  const generacion=generacionBot;
   botPensando=true;dibujar();
   setTimeout(()=>{
-    botPensando=false;
+    if(generacion!==generacionBot||botProgramado!==clave)return;
+    botProgramado=null;botPensando=false;
     if(modoAprender&&turno!==miColor){
       const m=movimientoComoRival();
       if(m){ultimaJugadaBotRival=notacion(m,tablero[m.de[0]][m.de[1]].pieza);hacerMovimiento(m)}
@@ -644,13 +767,42 @@ function dibujar(){
     ?historial.map((h,i)=>`${i+1}. ${h.quien==="yo"?"Tú":rivalActivo.nombre}: ${h.notacion}`).join("<br>")
     :"Todavía ninguno.";
 }
+function ocultarSelectorCoronacion(){
+  coronacionPendiente=null;
+  const selector=$("selector-coronacion");if(selector)selector.hidden=true;
+}
+function pedirCoronacion(movs){
+  // Quien mueve en la web elige la pieza: nunca coronación automática.
+  coronacionPendiente=movs;
+  const color=tablero[movs[0].de[0]][movs[0].de[1]].color;
+  const opciones=$("opciones-coronacion");opciones.innerHTML="";
+  for(const pieza of["dama","torre","alfil","caballo"]){
+    const boton=document.createElement("button");
+    boton.className="opcion-coronacion "+(color==="blancas"?"blanca":"negra");
+    boton.textContent=PIEZAS[pieza];
+    boton.title="Coronar a "+pieza;boton.setAttribute("aria-label","Coronar a "+pieza);
+    boton.onclick=()=>{
+      const m=coronacionPendiente?.find(x=>x.promocion===pieza);
+      ocultarSelectorCoronacion();
+      if(m)hacerMovimiento(m); // coronar es la jugada: pasa el turno
+    };
+    opciones.append(boton);
+  }
+  $("selector-coronacion").hidden=false;
+  $("selector-coronacion").scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+$("cancelar-coronacion").onclick=()=>{ocultarSelectorCoronacion();seleccion=null;dibujar()};
 function tocar(f,c){
-  if(!miColor||botPensando)return;
+  if(!miColor||botPensando||coronacionPendiente)return;
   if(modoAprender&&turno!==miColor)return; // las piezas del rival las mueve el bot imitando al rival
   if(!modoAprender&&modoBot()&&turno===miColor)return; // tus piezas las mueve el bot; tú solo mueves las del rival
   if(seleccion){
-    const m=movimientosPieza(tablero,seleccion[0],seleccion[1]).find(m=>m.a[0]===f&&m.a[1]===c);
-    if(m)return hacerMovimiento(m);
+    const movs=movimientosPieza(tablero,seleccion[0],seleccion[1])
+      .filter(m=>m.a[0]===f&&m.a[1]===c);
+    if(movs.length){
+      if(movs[0].promocion)return pedirCoronacion(movs);
+      return hacerMovimiento(movs[0]);
+    }
   }
   seleccion=tablero[f][c]?.color===turno?[f,c]:null;
   dibujar();
@@ -660,6 +812,7 @@ function hacerMovimiento(m){
   
   historial.push({de:nombreCasilla(m.de[0],m.de[1]),a:nombreCasilla(m.a[0],m.a[1]),
     pieza:pieza.pieza,color:pieza.color,captura:m.captura||null,
+    promocion:m.promocion||null,
     notacion:notacion(m,pieza.pieza),quien:pieza.color===miColor?"yo":"rival"});
   if(pieza.pieza==="rey")enroque[pieza.color]={corto:false,largo:false};
   if(pieza.pieza==="torre"){
@@ -673,6 +826,7 @@ function hacerMovimiento(m){
   quizasMueveBot();
 }
 function preguntarColor(){
+  invalidarBotProgramado();ocultarSelectorCoronacion();
   miColor=null;posicionInicial();
   $("pregunta-color").hidden=false;
   $("controles-partida").hidden=true;
@@ -687,12 +841,14 @@ function empezarPartida(color){
   $("zona-guardar").hidden=modoAprender;
   $("salir-aprender").hidden=!modoAprender;
   recomendacionCache=null;ultimaJugadaBotRival=null;
+  invalidarBotProgramado();ocultarSelectorCoronacion();
   posicionInicial();dibujar();quizasMueveBot();
 }
 $("color-blancas").onclick=()=>empezarPartida("blancas");
 $("color-negras").onclick=()=>empezarPartida("negras");
 $("nueva-partida").onclick=preguntarColor;
 $("salir-aprender").onclick=()=>{
+  invalidarBotProgramado();ocultarSelectorCoronacion();
   modoAprender=false;rivalActivo=null;miColor=null;
   $("zona-partida").hidden=true;cargarRivales();
   window.scrollTo({top:0,behavior:"smooth"});
@@ -702,6 +858,7 @@ $("deshacer").onclick=()=>{
   // jugada del rival que moviste tú y la respuesta del bot con tus
   // piezas, para que puedas registrar otra jugada del rival).
   if(botPensando)return;
+  ocultarSelectorCoronacion();
   let quitar=1;
   if(modoAprender&&historial.length>=2&&historial[historial.length-1].quien==="rival")quitar=2;
   else if(!modoAprender&&modoBot()&&historial.length>=2&&historial[historial.length-1].quien==="yo")quitar=2;
@@ -709,8 +866,12 @@ $("deshacer").onclick=()=>{
   const movs=historial.slice(0,-quitar);posicionInicial();reproduciendo=true;
   for(const h of movs){
     const de=[8-h.de[1], "abcdefgh".indexOf(h.de[0])], a=[8-h.a[1], "abcdefgh".indexOf(h.a[0])];
-    const m=movimientosPieza(tablero,de[0],de[1]).find(x=>x.a[0]===a[0]&&x.a[1]===a[1])
-      ||{de,a,captura:h.captura,enroque:h.notacion==="O-O"?"corto":h.notacion==="O-O-O"?"largo":null};
+    const promocionGuardada=h.promocion
+      ||Object.keys(PIEZAS).find(pieza=>h.notacion?.endsWith("="+PIEZAS[pieza]))||null;
+    const m=movimientosPieza(tablero,de[0],de[1]).find(x=>x.a[0]===a[0]&&x.a[1]===a[1]
+        &&(x.promocion||null)===(promocionGuardada||(x.promocion?"dama":null)))
+      ||{de,a,captura:h.captura,promocion:promocionGuardada,
+         enroque:h.notacion==="O-O"?"corto":h.notacion==="O-O-O"?"largo":null};
     hacerMovimiento(m);
   }
   reproduciendo=false;
