@@ -88,7 +88,7 @@
       <li><b>🎓 Modo Aprender:</b> pulsa «Aprender» en un rival y entrena contra él sin partida real: el bot juega como si fuera ese rival (imita su apertura y sus respuestas habituales) y tú mueves tus piezas. En tu turno te marca en el tablero la jugada recomendada (casilla verde → casilla amarilla) y te explica por qué; puedes seguirla o mover otra cosa. El entrenamiento no se guarda como partida del rival.</li>
       <li>El bot aprende la <b>apertura/entrada principal</b> de cada rival (con blancas y con negras): la verás en su ficha y al empezar la partida, se actualiza sola con cada partida que guardes, y el bot la anticipa preparando la respuesta que mejor te ha ido contra ella.</li>
       <li>Al <b>coronar</b> un peón, la web te pregunta a qué pieza corona (reina, torre, alfil o caballo). Coronar es la jugada: después pasa el turno al otro, sin movimiento extra.</li>
-      <li>El bot <b>no se queda en bucle ni sacrifica sin motivo</b>: evita repetir posiciones, vaivenes de la misma pieza entre dos casillas y jaques inútiles repetidos, busca variar de plan y progresar (traer otra pieza, avanzar peones, recortar el espacio del rey rival, acercar tu rey en los finales), y no regala material si no hay mate, ganancia clara o coronación a cambio. En Aprender, el bot-rival tampoco se limita a defenderse: ataca, captura lo que dejes colgado y da jaques útiles. En un final de dama contra rey te enseña a encerrarle y dar mate.</li>
+      <li>El bot <b>no se queda en bucle ni sacrifica sin motivo</b>: evita repetir posiciones, vaivenes de la misma pieza entre dos casillas y jaques inútiles repetidos, busca variar de plan y progresar (traer otra pieza, avanzar peones, recortar el espacio del rey rival, acercar tu rey en los finales), y no regala material si no hay mate, ganancia clara o coronación a cambio. En Aprender, el bot-rival tampoco se limita a defenderse: ataca, captura lo que dejes colgado y da jaques útiles. En un final de dama contra rey te enseña a encerrarle y dar mate. Y <b>defiende el mate</b>: si el rival amenaza jaque mate en la siguiente, el panel te avisa y la jugada recomendada es la defensa (salir del jaque, bloquear, capturar al atacante o crear una casilla de escape); descarta jugadas que permitan mate en 1 o mate forzado en 2 si hay alternativa, y si el mate parece inevitable te lo dice y elige la que más aguanta.</li>
     </ol>
     <p class="pequeno" id="estado-sesion"></p>
     <button id="cerrar-sesion" class="secundario" hidden>Cerrar sesión</button>
@@ -581,6 +581,79 @@ function estadoTrasEn(t,m,estado){
   }
   return {alPaso:m.doble?[(m.de[0]+m.a[0])/2,m.de[1]]:null,enroque:enroqueNuevo};
 }
+/* ---------- Defensa contra el mate ---------- */
+// Ian perdió en Aprender siguiendo la recomendación: el bot miraba la
+// respuesta inmediata, pero no si esa respuesta dejaba un mate forzado
+// en la siguiente. Estas funciones detectan mate en 1 y mate forzado
+// en 2 del rival para descartar esas jugadas si hay defensa.
+function esJaqueMateEn(t,color,estado){
+  return enJaque(t,color)&&!movimientosLegalesEn(t,color,estado).length;
+}
+// Jugadas del atacante que dan jaque mate al defensor en esta posición.
+function jugadasDeMateEn(t,atacante,defensor,estado){
+  return movimientosLegalesEn(t,atacante,estado).filter(r=>{
+    if(r.captura==="rey")return false; // posición hipotética: no vale comerse al rey
+    const tras=aplicarEnCopia(t,r);
+    return enJaque(tras,defensor)
+      &&esJaqueMateEn(tras,defensor,estadoTrasEn(t,r,estado));
+  });
+}
+function escapadasReyEn(t,color,estado){
+  const rey=buscarRey(t,color);
+  if(!rey)return 0;
+  const alPasoGuardado=alPaso,enroqueGuardado=enroque;
+  if(estado){alPaso=estado.alPaso;enroque=estado.enroque}
+  const n=movimientosPieza(t,rey[0],rey[1]).length;
+  alPaso=alPasoGuardado;enroque=enroqueGuardado;
+  return n;
+}
+// Cuántas casillas de la zona de tu rey ataca el rival: con el rey sin
+// escapadas y su zona atacada, hay peligro de red de mate aunque aún no
+// haya una amenaza de mate en 1 sobre el tablero.
+function zonaReyAtacada(t){
+  const colorRival=miColor==="blancas"?"negras":"blancas";
+  const rey=buscarRey(t,miColor);
+  if(!rey)return 0;
+  let n=0;
+  for(let df=-1;df<=1;df++)for(let dc=-1;dc<=1;dc++){
+    const f=rey[0]+df,c=rey[1]+dc;
+    if(dentro(f,c)&&atacada(t,f,c,colorRival))n++;
+  }
+  return n;
+}
+// ¿Tiene el rival mate forzado en 2 tras tu jugada? Es decir, una
+// respuesta suya tras la que, defiendas lo que defiendas, te da mate.
+// Con `completo` se miran también respuestas tranquilas que crean la
+// amenaza (zugzwang, cerrar la última escapada…); sin él, solo las que
+// dan jaque, que es donde nace casi todo mate en 2 y sale mucho más
+// barato en posiciones sin peligro.
+function mateForzadoEnDos(copia,estado,respuestas,completo){
+  const colorRival=miColor==="blancas"?"negras":"blancas";
+  const ordenadas=respuestas.map(r=>{
+    const tras=aplicarEnCopia(copia,r);
+    return {r,tras,jaque:enJaque(tras,miColor),
+      orden:(enJaque(tras,miColor)?100:0)+(r.captura?VALOR[r.captura]*10:0)};
+  }).sort((a,b)=>b.orden-a.orden);
+  for(const{r,tras,jaque}of ordenadas){
+    if(!jaque&&!completo)continue;
+    const estadoR=estadoTrasEn(copia,r,estado);
+    const defensas=movimientosLegalesEn(tras,miColor,estadoR);
+    if(!defensas.length)continue; // mate en 1 (ya contado) o ahogado
+    // Defensas prometedoras primero (rey que escapa, captura del
+    // atacante) para encontrar pronto la que evita el mate.
+    defensas.sort((a,b)=>
+      ((tras[b.de[0]][b.de[1]].pieza==="rey"?50:0)+(b.captura?VALOR[b.captura]*10:0))
+      -((tras[a.de[0]][a.de[1]].pieza==="rey"?50:0)+(a.captura?VALOR[a.captura]*10:0)));
+    let todasPierden=true;
+    for(const d of defensas){
+      const trasD=aplicarEnCopia(tras,d);
+      if(!jugadasDeMateEn(trasD,colorRival,miColor,
+           estadoTrasEn(tras,d,estadoR)).length){todasPierden=false;break}
+    }
+    if(todasPierden)return r;
+  }
+  return null;
+}
 // Casillas a las que el rey rival puede llegar sin cruzar casillas
 // atacadas por tus piezas: cuanto menor el área, más encerrado está y
 // más cerca el mate (la dama recorta el tablero en vez de dar jaques
@@ -718,6 +791,18 @@ function mejorMovimientoMio(){
     }
   }
   const materialAntes=materialEn(tablero,miColor);
+  // Peligro de mate: si el rival amenaza mate en la siguiente, la
+  // recomendación tiene que ser la defensa y el panel lo avisa. En
+  // jaque no hace falta buscar la amenaza: el peligro ya está aquí.
+  const enJaqueAhora=enJaque(tablero,miColor);
+  const amenazaJugada=enJaqueAhora?null
+    :jugadasDeMateEn(tablero,colorRival,miColor,{alPaso,enroque})[0]||null;
+  const amenazaMate=amenazaJugada?{
+    nota:notacion(amenazaJugada,tablero[amenazaJugada.de[0]][amenazaJugada.de[1]].pieza),
+    de:nombreCasilla(amenazaJugada.de[0],amenazaJugada.de[1]),
+    a:nombreCasilla(amenazaJugada.a[0],amenazaJugada.a[1])}:null;
+  const escapadasAntes=escapadasReyEn(tablero,miColor,{alPaso,enroque});
+  let candidatosConMate=0;
   // Anti-bucle: posiciones ya vistas en esta partida y tu última jugada,
   // para no recomendar repetir posición ni deshacer tu jugada anterior
   // (la dama de un sitio a otro mientras su rey oscila).
@@ -754,7 +839,7 @@ function mejorMovimientoMio(){
     const copia=aplicarEnCopia(tablero,m);
     const estado=estadoTrasMovimiento(m);
     const respuestas=movimientosLegalesEn(copia,colorRival,estado);
-    let puntos,peorMaterial=null;
+    let puntos,peorMaterial=null,mateEnContra=null;
     if(!respuestas.length){
       // Mate en 1 por encima de cualquier mate buscado en más jugadas,
       // para no ir aplazándolo turno tras turno.
@@ -763,19 +848,48 @@ function mejorMovimientoMio(){
     }else{
       // Mira la respuesta inmediata del rival y quédate con el peor caso:
       // así no cuelga piezas valiosas ni permite mate en la siguiente.
-      let peor=Infinity,mateEnContra=false;
+      let peor=Infinity;
       for(const r of respuestas){
         const trasRespuesta=aplicarEnCopia(copia,r);
         let valor=materialEn(trasRespuesta,miColor)*10;
-        if(enJaque(trasRespuesta,miColor)
-           &&!movimientosLegalesEn(trasRespuesta,miColor,
-                {alPaso:r.doble?[(r.de[0]+r.a[0])/2,r.de[1]]:null,enroque:estado.enroque}).length)
-          mateEnContra=true;
+        if(esJaqueMateEn(trasRespuesta,miColor,estadoTrasEn(copia,r,estado)))
+          mateEnContra=1;
         if(valor<peor)peor=valor;
       }
-      puntos=mateEnContra?-20000:peor;
+      puntos=peor;
       peorMaterial=peor/10;
-      if(mateEnContra)motivos.push("ojo: permite jaque mate en la siguiente");
+      if(!mateEnContra){
+        // Y más allá de la respuesta inmediata: mate forzado en 2.
+        // Búsqueda completa (también respuestas tranquilas) cuando hay
+        // peligro de verdad: amenaza de mate, estás en jaque, mueves el
+        // escudo de peones o tu rey, o tu rey está sin escapadas con su
+        // zona atacada. Sin peligro, solo respuestas que dan jaque.
+        const escapadas=escapadasReyEn(copia,miColor,estado);
+        const reyMio=buscarRey(tablero,miColor);
+        const mueveEscudo=pieza==="rey"||(pieza==="peon"&&reyMio
+          &&Math.abs(m.de[0]-reyMio[0])<=1&&Math.abs(m.de[1]-reyMio[1])<=1);
+        const completo=!!amenazaMate||enJaqueAhora
+          ||(escapadas<=2&&mueveEscudo)
+          ||(escapadas<=2&&zonaReyAtacada(copia)>=3);
+        if(mateForzadoEnDos(copia,estado,respuestas,completo))mateEnContra=2;
+      }
+      if(mateEnContra)
+        motivos.push(mateEnContra===1
+          ?"ojo: permite jaque mate en la siguiente"
+          :"ojo: permite jaque mate forzado en dos jugadas");
+      else if(amenazaMate){
+        // Esta jugada defiende el mate amenazado: dilo y premia cómo.
+        motivos.unshift("defiende el jaque mate que amenaza con "+amenazaMate.nota);
+        if(nombreCasilla(m.a[0],m.a[1])===amenazaMate.de&&m.captura){
+          puntos+=10;motivos.push("captura la pieza que amenaza el mate");
+        }else if(nombreCasilla(m.a[0],m.a[1])===amenazaMate.a){
+          puntos+=10;motivos.push("bloquea o defiende la casilla del mate");
+        }
+        if(escapadasReyEn(copia,miColor,estado)>escapadasAntes){
+          puntos+=15;motivos.push("crea una casilla de escape para tu rey");
+        }
+      }else if(enJaqueAhora)
+        motivos.unshift("sale del jaque sin permitir jaque mate");
       if(buscarFinal&&!mateEnContra){
         // Margen de 200 para los bonos/penalizaciones que se suman después.
         puntos=minimaxFinal(copia,colorRival,profundidadFinal-1,
@@ -889,16 +1003,55 @@ function mejorMovimientoMio(){
       const perdida=materialAntes-peorMaterial;
       if(perdida>=2){
         puntos-=(perdida-1)*30;
-        motivos.push("ojo: sacrifica material sin compensación clara (mate, ganancia o coronación), mejor una jugada segura");
+        // Si es la defensa de un mate amenazado, el sacrificio puede ser
+        // el precio de no perder: no lo presentes como un error.
+        if(!amenazaMate&&!enJaqueAhora)
+          motivos.push("ojo: sacrifica material sin compensación clara (mate, ganancia o coronación), mejor una jugada segura");
       }
+    }
+    // Mate en contra por niveles: cualquier jugada que lo evite vale
+    // más que una que permite mate en 2, y esta más que una que permite
+    // mate en 1. Así, si el mate es inevitable, se elige la que más
+    // aguanta en vez de recomendar como si nada. La base recortada
+    // conserva el orden entre jugadas del mismo nivel.
+    if(mateEnContra){
+      candidatosConMate++;
+      puntos=(mateEnContra===1?-30000:-25000)
+        +Math.max(-400,Math.min(puntos,400));
     }
     // Sin variedad aleatoria: ante varias jugadas buenas, la más segura
     // (desempate determinista por notación).
     if(!mejor||puntos>mejor.puntos||(puntos===mejor.puntos&&nota<mejor.nota))
-      mejor={m,nota,puntos,motivos:[...new Set(motivos)],destino:nombreCasilla(m.a[0],m.a[1])};
+      mejor={m,nota,puntos,mateEnContra,motivos:[...new Set(motivos)],
+        destino:nombreCasilla(m.a[0],m.a[1])};
+  }
+  if(mejor){
+    mejor.amenazaMate=amenazaMate;
+    mejor.enJaqueAhora=enJaqueAhora;
+    mejor.mateInevitable=candidatosConMate===legales.length;
   }
   mejorCache={clave:claveCache,mejor};
   return mejor;
+}
+// Aviso de peligro de mate para el panel: amenaza en la siguiente,
+// jaque actual o mate inevitable (dicho claro, sin recomendar como si
+// nada cuando ya no hay defensa).
+function avisoPeligroMate(mejor){
+  if(!mejor)return "";
+  if(mejor.mateInevitable)
+    return "⚠️ Ojo, el mate parece inevitable, esta es la que más aguanta.\n";
+  if(mejor.amenazaMate)
+    return `⚠️ Ojo: ${rivalActivo.nombre} amenaza jaque mate en la siguiente con ${mejor.amenazaMate.nota}. La jugada recomendada es la defensa.\n`;
+  if(mejor.enJaqueAhora)
+    return "⚠️ Estás en jaque: la jugada recomendada sale del jaque sin permitir jaque mate.\n";
+  return "";
+}
+function motivosVisibles(mejor){
+  // Si el mate es inevitable ya lo dice el aviso; no repetirlo como si
+  // la jugada recomendada fuera un error evitable.
+  return mejor.mateInevitable
+    ?mejor.motivos.filter(m=>!m.startsWith("ojo: permite jaque mate"))
+    :mejor.motivos;
 }
 function consejoBot(){
   if(modoAprender){
@@ -914,9 +1067,10 @@ function consejoBot(){
     let texto="";
     if(ultimaJugadaBotRival)
       texto+=`El bot, imitando a ${rivalActivo.nombre}, ha jugado ${ultimaJugadaBotRival}.\n`;
+    texto+=avisoPeligroMate(mejor);
     texto+=`🎓 Juega ${jugada}: mueve tu ${pieza} de ${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} a ${mejor.destino} (casilla verde → casilla amarilla marcada).`;
-    texto+=" "+(mejor.motivos.length
-      ?"Porque "+mejor.motivos.join(", ")+"."
+    texto+=" "+(motivosVisibles(mejor).length
+      ?"Porque "+motivosVisibles(mejor).join(", ")+"."
       :"Así desarrollas tu partida y respondes a la apertura de "+rivalActivo.nombre+".");
     texto+="\nPuedes seguir la recomendación o mover otra pieza: al mover, el bot-rival responderá y te marcaré la siguiente.";
     return {texto,sugerido:mejor.m};
@@ -932,12 +1086,12 @@ function consejoBot(){
   }
   const mejor=mejorMovimientoMio();
   if(!mejor)return{texto:enJaque(tablero,miColor)?"Jaque mate. Guarda el resultado abajo.":"Tablas por rey ahogado."};
-  let texto=modoBot()
+  let texto=avisoPeligroMate(mejor)+(modoBot()
     ?`🤖 El bot mueve tus piezas contra ${rivalActivo.nombre}: juega ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`
     :partidasRival.length
       ?`🤖 Contra ${rivalActivo.nombre} te recomiendo ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`
-      :`🤖 Primera partida contra ${rivalActivo.nombre}: de momento te recomiendo ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`;
-  if(mejor.motivos.length)texto+=" porque "+mejor.motivos.join(", ")+".";
+      :`🤖 Primera partida contra ${rivalActivo.nombre}: de momento te recomiendo ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`);
+  if(motivosVisibles(mejor).length)texto+=" porque "+motivosVisibles(mejor).join(", ")+".";
   return {texto,sugerido:mejor.m};
 }
 

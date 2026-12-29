@@ -45,7 +45,15 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
    ataca, captura lo que dejes colgado y da jaques útiles, sin regalar
    piezas. En finales con pocas piezas busca varias jugadas por
    delante, así en un final de dama contra rey encierra al rey y llega
-   al mate en vez de repetir jaques adelante/atrás.
+   al mate en vez de repetir jaques adelante/atrás. También
+   **defiende el mate**: si el rival amenaza jaque mate en la
+   siguiente, el panel avisa y la jugada recomendada (o la que el bot
+   juega con tus piezas) es la defensa —salir del jaque, bloquear,
+   capturar al atacante, defender la casilla de mate o crear una
+   casilla de escape—; descarta jugadas que permitan mate en 1 o mate
+   forzado en 2 si hay alternativa, y si el mate parece inevitable lo
+   dice («esta es la que más aguanta») en vez de recomendar como si
+   nada.
 
 ## Tecnología
 
