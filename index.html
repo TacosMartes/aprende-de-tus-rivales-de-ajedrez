@@ -56,7 +56,7 @@
     <h2>📖 Mini guía</h2>
     <ol>
       <li>Pon a qué rival te estás enfrentando: solo su nombre. La mini IA irá aprendiendo sobre esa persona con las partidas que guardes.</li>
-      <li>Elige contra qué rival vas a jugar y de qué color juegas tú.</li>
+      <li>Elige contra qué rival vas a jugar. Al empezar la partida te preguntará <b>¿juegas con blancas o con negras?</b> y no empieza hasta que elijas tu color.</li>
       <li><b>Primera partida contra ese rival:</b> mueve aquí <b>todas</b> las piezas, las tuyas y las de tu rival, registrando la partida real. El bot sabe qué pieza mueve cada uno.</li>
       <li>Al terminar, guarda el resultado. La partida queda guardada en ese rival, en tu cuenta.</li>
       <li><b>En las siguientes partidas</b> (aunque recargues la página): tú mueves solo tus piezas y el bot mueve las de tu rival imitando lo que ha aprendido de él, mientras te sugiere movimientos para vencerle.</li>
@@ -74,13 +74,20 @@
 
   <section id="zona-partida" hidden>
     <h2 id="titulo-partida">Partida</h2>
-    <div class="fila">
-      <label>Yo juego con
-        <select id="mi-color"><option value="blancas">⚪ Blancas</option><option value="negras">⚫ Negras</option></select>
-      </label>
+    <div id="pregunta-color">
+      <p><b>¿Juegas con blancas o con negras?</b></p>
+      <p class="pequeno">Elige tu color antes de empezar: la partida no empieza hasta que lo elijas.</p>
+      <div class="fila">
+        <button id="color-blancas">⚪ Juego con blancas</button>
+        <button id="color-negras" class="secundario">⚫ Juego con negras</button>
+      </div>
+    </div>
+    <div id="controles-partida" class="fila" hidden>
+      <span id="color-elegido"></span>
       <button id="nueva-partida" class="secundario">🔄 Nueva partida</button>
       <button id="deshacer" class="secundario">↩️ Deshacer movimiento</button>
     </div>
+    <div id="zona-juego" hidden>
     <p id="modo-partida"></p>
     <p id="turno"></p>
     <div id="tablero"></div>
@@ -95,6 +102,7 @@
       <button data-resultado="tablas" class="secundario">🤝 Tablas</button>
     </div>
     <p class="pequeno" id="resumen-rival"></p>
+    </div>
   </section>
 </main>
 </div>
@@ -107,6 +115,7 @@ let tokenGoogle=localStorage.getItem("ajedrez-token")||"";
 let rivales=[],rivalActivo=null,partidasRival=[];
 let tablero=[],turno="blancas",seleccion=null,historial=[],enroque={},alPaso=null;
 let botPensando=false,reproduciendo=false;
+let miColor=null; // se elige al empezar cada partida; sin elección no se juega
 // Regla de Ian: primera partida contra un rival = mueves todas las piezas;
 // si ese rival ya tiene partidas guardadas en tu cuenta, el bot mueve las
 // suyas. Se decide con los datos guardados, no con el navegador: recargar
@@ -225,7 +234,7 @@ async function elegirRival(r){
        `Piezas que más mueve: ${e.piezas_que_mas_mueve.map(a=>a[0]+" ("+a[1]+")").join(", ")||"—"}.`
       :`Primera partida contra ${r.nombre}: mueve tú todas las piezas registrando la partida real y guarda el resultado. En las siguientes, el bot moverá las piezas de ${r.nombre} imitando lo aprendido.`;
   }
-  cargarRivales();nuevaPartida();
+  cargarRivales();preguntarColor();
   $("zona-partida").scrollIntoView({behavior:"smooth"});
 }
 
@@ -316,7 +325,7 @@ function notacion(m,pieza){
 
 /* ---------- Consejo del bot: aprende de las partidas de este rival ---------- */
 function consejoBot(){
-  const miColor=$("mi-color").value;
+  
   if(turno!==miColor)
     return {texto:modoBot()
       ?`🤖 Turno de ${rivalActivo.nombre} (${turno}): el bot está moviendo su pieza imitando cómo juega.`
@@ -366,7 +375,7 @@ function consejoBot(){
 
 /* ---------- El bot mueve las piezas del rival (desde la 2ª partida) ---------- */
 function movimientoDelBot(){
-  const colorRival=$("mi-color").value==="blancas"?"negras":"blancas";
+  const colorRival=miColor==="blancas"?"negras":"blancas";
   const legales=movimientosLegales(colorRival);
   if(!legales.length)return null;
   const secuencia=historial.map(h=>h.notacion);
@@ -393,11 +402,11 @@ function movimientoDelBot(){
     else if(frecuentes[clave])puntos+=Math.min(frecuentes[clave],5)*6; // suele mover así
     if(m.captura)puntos+=VALOR[m.captura]*10;
     const copia=aplicarEnCopia(tablero,m);
-    if(enJaque(copia,$("mi-color").value))puntos+=15;
+    if(enJaque(copia,miColor))puntos+=15;
     if(m.a[0]>=3&&m.a[0]<=4&&m.a[1]>=3&&m.a[1]<=4)puntos+=4;
     if((pieza==="caballo"||pieza==="alfil")&&historial.length<12)puntos+=3;
     if(m.enroque)puntos+=8;
-    if(VALOR[pieza]>=3&&atacada(copia,m.a[0],m.a[1],$("mi-color").value)&&!m.captura)
+    if(VALOR[pieza]>=3&&atacada(copia,m.a[0],m.a[1],miColor)&&!m.captura)
       puntos-=VALOR[pieza]*4;
     if(!mejor||puntos>mejor.puntos)mejor={m,puntos};
   }
@@ -405,18 +414,19 @@ function movimientoDelBot(){
 }
 function quizasMueveBot(){
   if(reproduciendo||botPensando||!rivalActivo||!modoBot())return;
-  if(turno===$("mi-color").value)return;
+  if(turno===miColor)return;
   if(!movimientosLegales(turno).length)return;
   botPensando=true;dibujar();
   setTimeout(()=>{
     botPensando=false;
-    if(turno!==$("mi-color").value){const m=movimientoDelBot();if(m)hacerMovimiento(m);else dibujar()}
+    if(turno!==miColor){const m=movimientoDelBot();if(m)hacerMovimiento(m);else dibujar()}
   },650);
 }
 
 /* ---------- Dibujar y jugar ---------- */
 function dibujar(){
-  const miColor=$("mi-color").value;
+  if(!miColor)return;
+  
   const consejo=rivalActivo?consejoBot():{texto:""};
   $("consejo").textContent=consejo.texto;
   const destinos=seleccion?movimientosPieza(tablero,seleccion[0],seleccion[1]):[];
@@ -445,8 +455,8 @@ function dibujar(){
     :"Todavía ninguno.";
 }
 function tocar(f,c){
-  if(botPensando)return;
-  if(modoBot()&&turno!==$("mi-color").value)return; // las piezas del rival las mueve el bot
+  if(!miColor||botPensando)return;
+  if(modoBot()&&turno!==miColor)return; // las piezas del rival las mueve el bot
   if(seleccion){
     const m=movimientosPieza(tablero,seleccion[0],seleccion[1]).find(m=>m.a[0]===f&&m.a[1]===c);
     if(m)return hacerMovimiento(m);
@@ -456,7 +466,7 @@ function tocar(f,c){
 }
 function hacerMovimiento(m){
   const pieza=tablero[m.de[0]][m.de[1]];
-  const miColor=$("mi-color").value;
+  
   historial.push({de:nombreCasilla(m.de[0],m.de[1]),a:nombreCasilla(m.a[0],m.a[1]),
     pieza:pieza.pieza,color:pieza.color,captura:m.captura||null,
     notacion:notacion(m,pieza.pieza),quien:pieza.color===miColor?"yo":"rival"});
@@ -471,9 +481,23 @@ function hacerMovimiento(m){
   dibujar();
   quizasMueveBot();
 }
-function nuevaPartida(){posicionInicial();dibujar();quizasMueveBot()}
-$("nueva-partida").onclick=nuevaPartida;
-$("mi-color").onchange=nuevaPartida;
+function preguntarColor(){
+  miColor=null;posicionInicial();
+  $("pregunta-color").hidden=false;
+  $("controles-partida").hidden=true;
+  $("zona-juego").hidden=true;
+}
+function empezarPartida(color){
+  miColor=color;
+  $("pregunta-color").hidden=true;
+  $("controles-partida").hidden=false;
+  $("zona-juego").hidden=false;
+  $("color-elegido").textContent=color==="blancas"?"⚪ Juegas con blancas":"⚫ Juegas con negras";
+  posicionInicial();dibujar();quizasMueveBot();
+}
+$("color-blancas").onclick=()=>empezarPartida("blancas");
+$("color-negras").onclick=()=>empezarPartida("negras");
+$("nueva-partida").onclick=preguntarColor;
 $("deshacer").onclick=()=>{
   // Rehace la partida sin el último movimiento (en modo bot, sin tu
   // movimiento y la respuesta del bot, para que puedas jugar otro).
@@ -491,10 +515,11 @@ $("deshacer").onclick=()=>{
 };
 document.querySelectorAll("[data-resultado]").forEach(b=>b.onclick=async()=>{
   if(!rivalActivo)return;
+  if(!miColor)return alert("Primero elige si juegas con blancas o con negras.");
   if(!historial.length)return alert("Primero juega la partida moviendo las piezas.");
   try{
     await api(`/api/rivales/${rivalActivo.id}/partidas`,{method:"POST",body:JSON.stringify(
-      {mi_color:$("mi-color").value,resultado:b.dataset.resultado,movimientos:historial})});
+      {mi_color:miColor,resultado:b.dataset.resultado,movimientos:historial})});
     alert("✅ Partida guardada contra "+rivalActivo.nombre+". El bot aprenderá de ella.");
     elegirRival(rivalActivo);
   }catch(e){alert(e.message)}
