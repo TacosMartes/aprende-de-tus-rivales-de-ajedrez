@@ -4,12 +4,14 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
 
 1. Pones a qué rival te estás enfrentando (solo su nombre); la mini IA aprende sobre esa persona con las partidas guardadas.
 2. Eliges contra qué rival vas a jugar y de qué color juegas tú.
-3. Durante la partida real, mueves en el tablero **todas** las piezas
-   (las tuyas y las de tu rival), así el bot sabe qué pieza mueve cada uno.
+3. **Primera partida contra ese rival:** durante la partida real, mueves
+   en el tablero **todas** las piezas (las tuyas y las de tu rival), así
+   el bot sabe qué pieza mueve cada uno.
 4. Al terminar guardas el resultado: la partida queda guardada en ese rival.
-5. En las siguientes partidas el bot aprende de las partidas guardadas de
-   ese rival (sus aperturas, las piezas que más mueve, qué suele responder
-   en cada posición y qué respuestas ya te hicieron ganar o perder) y te
+5. **En las siguientes partidas** (aunque recargues la página, porque el
+   modo sale de las partidas guardadas en tu cuenta) tú mueves solo tus
+   piezas y **el bot mueve las de tu rival**, imitando lo aprendido de él
+   (qué hizo tras la misma secuencia, qué movimientos suele hacer), y te
    sugiere el movimiento para vencerle, marcando la casilla en amarillo.
 
 ## Tecnología
