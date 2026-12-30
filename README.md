@@ -6,8 +6,24 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
 2. Eliges contra qué rival vas a jugar y de qué color juegas tú.
 3. **Primera partida contra ese rival:** durante la partida real, mueves
    en el tablero **todas** las piezas (las tuyas y las de tu rival), así
-   el bot sabe qué pieza mueve cada uno.
-4. Al terminar guardas el resultado: la partida queda guardada en ese rival.
+   el bot sabe qué pieza mueve cada uno. Desde el principio la web te
+   recomienda jugadas según cómo va jugando el rival en esa partida y
+   las posibilidades de la posición (origen verde → destino amarillo
+   con flecha y explicación breve, actualizada tras cada jugada suya);
+   es solo una guía: registras lo que de verdad se jugó y el bot no
+   mueve tus piezas en esa primera partida. Si el rival es nuevo, la
+   recomendación sale de la posición y de esta partida, sin inventar
+   su estilo. En las siguientes, la explicación de la jugada del bot
+   dice por qué contra ese rival y qué posibilidades abre o evita,
+   incluido el mate.
+4. Al terminar por jaque mate o tablas, la web se da cuenta sola en
+   cualquier modo, anuncia «¡Has ganado!» / «Has perdido» / tablas y
+   guarda la partida en ese rival sin que marques el resultado a mano
+   (los botones quedan para rendiciones o acuerdos). Si la sesión de
+   Google caduca justo al guardar, la partida queda pendiente en el
+   navegador, se intenta renovar la sesión en silencio y, si hay que
+   iniciar sesión a mano, se guarda sola al volver, una sola vez
+   (clave de cliente idempotente en el servidor, sin duplicados).
 5. **En las siguientes partidas** (aunque recargues la página, porque el
    modo sale de las partidas guardadas en tu cuenta) tú mueves solo las
    piezas de tu rival, tal como las juega él en la partida real, y **el

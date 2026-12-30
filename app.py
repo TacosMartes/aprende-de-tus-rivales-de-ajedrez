@@ -63,7 +63,11 @@ def db():
       mi_color TEXT DEFAULT 'blancas',
       resultado TEXT DEFAULT '',
       movimientos TEXT DEFAULT '[]',
+      clave_cliente TEXT DEFAULT '',
       creado TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    columnas = {r[1] for r in con.execute("PRAGMA table_info(partidas)")}
+    if "clave_cliente" not in columnas:
+        con.execute("ALTER TABLE partidas ADD COLUMN clave_cliente TEXT DEFAULT ''")
     return con
 
 
@@ -120,11 +124,11 @@ def guardar_datos(datos):
                         (r["id"], r["propietario_sub"], r["nombre"],
                          r.get("como_juega", ""), r.get("creado") or _ahora()))
         for p in datos["partidas"]:
-            con.execute("""INSERT INTO partidas(id,rival_id,propietario_sub,mi_color,resultado,movimientos,creado)
-                           VALUES(?,?,?,?,?,?,?)""",
+            con.execute("""INSERT INTO partidas(id,rival_id,propietario_sub,mi_color,resultado,movimientos,clave_cliente,creado)
+                           VALUES(?,?,?,?,?,?,?,?)""",
                         (p["id"], p["rival_id"], p["propietario_sub"], p.get("mi_color", "blancas"),
                          p.get("resultado", ""), json.dumps(p.get("movimientos", []), ensure_ascii=False),
-                         p.get("creado") or _ahora()))
+                         p.get("clave_cliente", ""), p.get("creado") or _ahora()))
         con.commit()
 
 
@@ -350,12 +354,23 @@ class H(BaseHTTPRequestHandler):
             movimientos = datos_post.get("movimientos") or []
             if not isinstance(movimientos, list) or not movimientos:
                 return self._json({"error": "la partida no tiene movimientos"}, 400)
+            # Idempotencia: si la sesión caducó al guardar y el navegador
+            # reintenta la misma partida pendiente (misma clave_cliente),
+            # se devuelve la ya guardada en vez de duplicarla.
+            clave_cliente = str(datos_post.get("clave_cliente", ""))[:500]
+            if clave_cliente:
+                for p in datos["partidas"]:
+                    if (p.get("clave_cliente") == clave_cliente
+                            and str(p["rival_id"]) == str(rival["id"])
+                            and p["propietario_sub"] == clave):
+                        return self._json({"id": p["id"], "duplicada": True}, 200)
             _registrar_usuario(datos, clave, usuario)
             partida = {"id": datos["siguiente_partida_id"], "rival_id": rival["id"],
                        "propietario_sub": clave,
                        "mi_color": "negras" if datos_post.get("mi_color") == "negras" else "blancas",
                        "resultado": str(datos_post.get("resultado", ""))[:30],
-                       "movimientos": movimientos, "creado": _ahora()}
+                       "movimientos": movimientos, "clave_cliente": clave_cliente,
+                       "creado": _ahora()}
             datos["siguiente_partida_id"] += 1
             datos["partidas"].append(partida)
             guardar_datos(datos)

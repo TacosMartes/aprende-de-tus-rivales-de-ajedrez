@@ -56,6 +56,14 @@
   .opcion-coronacion .pieza-svg{width:64px;height:64px;margin:auto}
   #historial{max-height:180px;overflow:auto;background:#171a21;border-radius:10px;padding:10px}
   #consejo{background:#2e3a24;border:1px solid #7aa653;border-radius:12px;padding:12px;white-space:pre-line}
+  #fin-partida{border-radius:12px;padding:14px;margin:12px 0;text-align:center;
+    font-size:1.25rem;font-weight:800;line-height:1.35}
+  #fin-partida[hidden]{display:none}
+  #fin-partida.gane{background:#2e5b2e;border:2px solid #7ac74f}
+  #fin-partida.perdi{background:#5b2e2e;border:2px solid #e07a7a}
+  #fin-partida.tablas{background:#3a4157;border:2px solid #9aa7c7}
+  #estado-guardado{white-space:pre-line}
+  button:disabled{opacity:.55;cursor:default}
   .pequeno{color:#b9c0d4;font-size:.9rem}
   #pantalla-login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
   #pantalla-login[hidden]{display:none}
@@ -151,8 +159,8 @@
     <ol>
       <li>Pon a qué rival te estás enfrentando: solo su nombre. La mini IA irá aprendiendo sobre esa persona con las partidas que guardes.</li>
       <li>Elige contra qué rival vas a jugar. Al empezar la partida te preguntará <b>¿juegas con blancas o con negras?</b> y no empieza hasta que elijas tu color.</li>
-      <li><b>Primera partida contra ese rival:</b> mueve aquí <b>todas</b> las piezas, las tuyas y las de tu rival, registrando la partida real. El bot sabe qué pieza mueve cada uno.</li>
-      <li>Al terminar, guarda el resultado. La partida queda guardada en ese rival, en tu cuenta.</li>
+      <li><b>Primera partida contra ese rival:</b> mueve aquí <b>todas</b> las piezas, las tuyas y las de tu rival, registrando la partida real. El bot sabe qué pieza mueve cada uno. Desde el principio te recomienda jugadas según cómo va jugando el rival y las posibilidades de la posición, marcadas en verde → amarillo y actualizadas tras cada jugada suya; es solo una guía, tú registras lo que de verdad se jugó.</li>
+      <li>Al terminar por jaque mate o tablas, la web se da cuenta sola, anuncia el resultado y guarda la partida en ese rival, en tu cuenta. Si tu sesión de Google caduca justo al guardar, la partida queda pendiente en este navegador y se guarda sola al volver a iniciar sesión, sin duplicarla. Los botones de resultado quedan para rendiciones o acuerdos.</li>
       <li><b>En las siguientes partidas</b> (aunque recargues la página): tú mueves solo las piezas de tu rival, tal como las mueve él en la partida real, y el bot mueve automáticamente tus piezas buscando la mejor jugada para vencerle, aprendiendo de las partidas guardadas contra él.</li>
       <li><b>🎓 Modo Aprender:</b> pulsa «Aprender» en un rival y entrena contra él sin partida real: el bot juega como si fuera ese rival (imita su apertura y sus respuestas habituales) y tú mueves tus piezas. En tu turno te marca en el tablero la jugada recomendada (casilla verde → casilla amarilla) y te explica por qué; puedes seguirla o mover otra cosa. El entrenamiento no se guarda como partida del rival.</li>
       <li>El bot aprende la <b>apertura/entrada principal</b> de cada rival (con blancas y con negras): la verás en su ficha y al empezar la partida, se actualiza sola con cada partida que guardes, y el bot la anticipa preparando la respuesta que mejor te ha ido contra ella.</li>
@@ -191,6 +199,7 @@
     <p id="modo-partida"></p>
     <p id="perfil-apertura" class="pequeno"></p>
     <p id="turno"></p>
+    <div id="fin-partida" hidden role="status"></div>
     <div class="disposicion-partida">
     <div class="columna-tablero">
     <div id="tablero"></div>
@@ -212,6 +221,8 @@
       <button data-resultado="perdi" class="secundario">😖 Perdí</button>
       <button data-resultado="tablas" class="secundario">🤝 Tablas</button>
     </div>
+    <p class="pequeno" id="estado-guardado" role="status"></p>
+    <button id="reintentar-guardado" class="secundario" hidden>↻ Guardar la partida pendiente</button>
     </div>
     <p class="pequeno" id="resumen-rival"></p>
     </div>
@@ -234,6 +245,9 @@ let miColor=null; // se elige al empezar cada partida; sin elección no se juega
 let modoAprender=false; // entrenamiento: el bot imita al rival y tú mueves tus piezas
 let recomendacionCache=null,ultimaJugadaBotRival=null;
 let coronacionPendiente=null; // jugadas de coronación esperando que Ian elija pieza
+let finPartida=null; // {resultado,titulo,texto,clave} al detectar mate/tablas
+let guardandoPartida=false,partidaGuardadaClave="",partidaYaGuardada=false;
+let esperasSesion=[]; // promesas esperando un token nuevo de Google
 
 /* ---------- Detección de dispositivo ----------
    Móvil/tablet frente a ordenador por pantalla táctil + tamaño,
@@ -283,6 +297,151 @@ async function api(ruta,opciones={}){
 }
 const $=id=>document.getElementById(id);
 const nombreCasilla=(f,c)=>"abcdefgh"[c]+(8-f);
+
+/* ---------- Guardado que no se pierde si caduca la sesión ----------
+   Causa del fallo: el token de Google dura ~1 hora y se guardaba en
+   localStorage sin renovar; al pulsar «Gané» con el token caducado la
+   API devolvía 401 («inicia sesión con Google») y la partida no se
+   guardaba en ningún sitio. Ahora la partida se escribe ANTES en este
+   navegador como pendiente (con una clave única que el servidor usa
+   para no duplicarla), se intenta renovar la sesión en silencio y, si
+   hay que iniciar sesión a mano, al volver se guarda sola. */
+const CLAVE_PENDIENTE="ajedrez-partida-pendiente";
+function claveDePartida(rivalId,color,resultado,movimientos){
+  return [rivalId,color,resultado,
+    movimientos.map(m=>[m.de,m.a,m.promocion||""].join("-")).join(" ")].join("|");
+}
+function leerPartidaPendiente(){
+  try{const p=JSON.parse(localStorage.getItem(CLAVE_PENDIENTE)||"null");
+    return p&&p.rival_id&&p.movimientos?.length?p:null}catch(e){return null}
+}
+function estadoGuardado(texto,mostrarReintento=false){
+  const el=$("estado-guardado");if(el)el.textContent=texto||"";
+  const boton=$("reintentar-guardado");if(boton)boton.hidden=!mostrarReintento;
+}
+function tokenCaducaPronto(){
+  if(!tokenGoogle)return false;
+  try{
+    const datos=JSON.parse(atob(tokenGoogle.split(".")[1]
+      .replace(/-/g,"+").replace(/_/g,"/")));
+    return !datos.exp||datos.exp*1000<Date.now()+5*60*1000;
+  }catch(e){return true}
+}
+// Renovación silenciosa con One Tap de Google: si el navegador tiene la
+// sesión de Google viva, devuelve un token nuevo sin que Ian haga nada.
+// Si no puede, se resuelve false y se le pide iniciar sesión a mano,
+// pero la partida pendiente ya está guardada en el navegador.
+function renovarSesionSilenciosa(esperaMs=3500){
+  if(!window.google?.accounts?.id)return Promise.resolve(false);
+  return new Promise(resolve=>{
+    let hecho=false;
+    const terminar=ok=>{if(!hecho){hecho=true;resolve(ok)}};
+    esperasSesion.push(()=>terminar(true));
+    try{google.accounts.id.prompt(aviso=>{
+      if(aviso?.isNotDisplayed?.()||aviso?.isSkippedMoment?.())
+        setTimeout(()=>terminar(false),600);
+    })}catch(e){terminar(false)}
+    setTimeout(()=>terminar(false),esperaMs);
+  });
+}
+async function actualizarTrasGuardar(pendiente){
+  // La partida aparece en el rival y lo aprendido se recalcula desde
+  // las partidas guardadas, sin borrar el tablero que Ian está viendo.
+  if(rivalActivo&&String(rivalActivo.id)===String(pendiente.rival_id)){
+    partidasRival=await api(`/api/rivales/${pendiente.rival_id}/partidas`)
+      .catch(()=>partidasRival);
+    const consejo=await api(`/api/rivales/${pendiente.rival_id}/consejo`)
+      .catch(()=>null);
+    if(consejo){
+      const e=consejo.estadisticas;
+      $("resumen-rival").textContent=
+        `El bot ha aprendido de ${e.partidas} partida(s) contra ${pendiente.rival_nombre}. `+
+        `Aperturas que más usa: ${e.aperturas_frecuentes.map(a=>a[0]+" ("+a[1]+")").join(", ")||"—"}. `+
+        `Piezas que más mueve: ${e.piezas_que_mas_mueve.map(a=>a[0]+" ("+a[1]+")").join(", ")||"—"}. `+
+        ["blancas","negras"].map(c=>textoPerfilColor(
+          {colorRival:c,...perfilAperturas()[c]},pendiente.rival_nombre)).join(" ");
+    }
+  }
+  await cargarRivales();
+}
+async function guardarPendiente(pendiente,{pedirLoginSiFalta=true}={}){
+  if(guardandoPartida)return false;
+  guardandoPartida=true;
+  localStorage.setItem(CLAVE_PENDIENTE,JSON.stringify(pendiente));
+  estadoGuardado("💾 Guardando la partida…");
+  document.querySelectorAll("[data-resultado]")
+    .forEach(b=>b.disabled=true);
+  try{
+    if(tokenCaducaPronto())await renovarSesionSilenciosa();
+    let respuesta;
+    try{
+      respuesta=await api(`/api/rivales/${pendiente.rival_id}/partidas`,
+        {method:"POST",body:JSON.stringify({mi_color:pendiente.mi_color,
+          resultado:pendiente.resultado,movimientos:pendiente.movimientos,
+          clave_cliente:pendiente.clave})});
+    }catch(e){
+      if(e.status!==401)throw e;
+      // Sesión caducada: renovar en silencio y reintentar una vez.
+      tokenGoogle="";localStorage.removeItem("ajedrez-token");
+      if(!await renovarSesionSilenciosa())throw e;
+      respuesta=await api(`/api/rivales/${pendiente.rival_id}/partidas`,
+        {method:"POST",body:JSON.stringify({mi_color:pendiente.mi_color,
+          resultado:pendiente.resultado,movimientos:pendiente.movimientos,
+          clave_cliente:pendiente.clave})});
+    }
+    if(leerPartidaPendiente()?.clave===pendiente.clave)
+      localStorage.removeItem(CLAVE_PENDIENTE);
+    partidaGuardadaClave=pendiente.clave;partidaYaGuardada=true;
+    estadoGuardado(`✅ Partida guardada contra ${pendiente.rival_nombre}`+
+      (respuesta?.duplicada?" (ya estaba guardada, no se ha duplicado)":"")+
+      ". El bot aprenderá de ella.");
+    await actualizarTrasGuardar(pendiente);
+    return true;
+  }catch(e){
+    if(e.status===401){
+      estadoGuardado("⚠️ Tu sesión de Google ha caducado, pero la partida "+
+        "NO se ha perdido: queda guardada en este navegador y se guardará "+
+        "sola en cuanto vuelvas a iniciar sesión.",true);
+      if(pedirLoginSiFalta)mostrarLogin(
+        "Tu sesión ha caducado. Inicia sesión con Google y tu partida "+
+        "pendiente se guardará sola, sin perderla.");
+    }else{
+      estadoGuardado("⚠️ No se pudo guardar todavía ("+e.message+"). "+
+        "La partida queda pendiente en este navegador; pulsa para reintentar.",true);
+    }
+    return false;
+  }finally{
+    guardandoPartida=false;
+    document.querySelectorAll("[data-resultado]")
+      .forEach(b=>b.disabled=partidaYaGuardada);
+  }
+}
+async function guardarPartidaActual(resultado){
+  if(!rivalActivo||modoAprender||!miColor||!historial.length)return false;
+  const clave=claveDePartida(rivalActivo.id,miColor,resultado,historial);
+  if(partidaYaGuardada){
+    estadoGuardado(partidaGuardadaClave===clave
+      ?"✅ Esta partida ya está guardada; no se duplica."
+      :"✅ Esta partida ya se guardó. Deshacer no borra lo guardado; "+
+       "empieza una partida nueva para guardar otra.");
+    return true;
+  }
+  return guardarPendiente({clave,rival_id:rivalActivo.id,
+    rival_nombre:rivalActivo.nombre,mi_color:miColor,resultado,
+    movimientos:JSON.parse(JSON.stringify(historial)),
+    creada:new Date().toISOString()});
+}
+async function guardarPartidaPendienteSiHay(){
+  const pendiente=leerPartidaPendiente();
+  if(!pendiente)return false;
+  if(partidaGuardadaClave===pendiente.clave){
+    localStorage.removeItem(CLAVE_PENDIENTE);return true;
+  }
+  const ok=await guardarPendiente(pendiente,{pedirLoginSiFalta:false});
+  if(ok&&rivalActivo&&String(rivalActivo.id)===String(pendiente.rival_id)
+     &&miColor===pendiente.mi_color)dibujar();
+  return ok;
+}
 
 /* ---------- Apertura/entrada principal de cada rival ---------- */
 // Se calcula desde las partidas guardadas de ese rival (no se guarda nada
@@ -341,6 +500,10 @@ async function entrarApp(mensaje){
   $("estado-sesion").textContent=mensaje;
   $("cerrar-sesion").hidden=!tokenGoogle;
   await cargarRivales();
+  // Si una partida quedó pendiente por sesión caducada, se guarda sola
+  // al volver a entrar; el tablero y la partida en curso no se borran.
+  await guardarPartidaPendienteSiHay();
+  if(miColor&&rivalActivo)dibujar();
 }
 async function iniciarGoogle(){
   mostrarLogin("Cargando el inicio de sesión…");
@@ -360,8 +523,16 @@ async function iniciarGoogle(){
   const esperar=setInterval(()=>{
     if(!window.google?.accounts?.id) return;
     clearInterval(esperar);
-    google.accounts.id.initialize({client_id:cfg.google_client_id,callback:async res=>{
+    google.accounts.id.initialize({client_id:cfg.google_client_id,
+      auto_select:true,cancel_on_tap_outside:false,callback:async res=>{
       tokenGoogle=res.credential;localStorage.setItem("ajedrez-token",tokenGoogle);
+      const esperas=esperasSesion;esperasSesion=[];
+      esperas.forEach(fn=>fn());
+      // Renovación silenciosa en mitad de una partida: no recargar la
+      // app ni borrar el tablero; quien esperaba el token sigue solo.
+      if(esperas.length&&!$("app").hidden){
+        $("cerrar-sesion").hidden=false;return;
+      }
       await entrarApp("✅ Sesión iniciada con Google: tus rivales quedan guardados en tu cuenta, en cualquier dispositivo.");
     }});
     google.accounts.id.renderButton($("zona-google"),{theme:"filled_blue",size:"large",text:"signin_with"});
@@ -389,7 +560,9 @@ async function cargarRivales(){
   catch(e){
     rivales=[];
     if(e.status===401){tokenGoogle="";localStorage.removeItem("ajedrez-token");
-      mostrarLogin("Tu sesión ha caducado. Inicia sesión con Google para entrar.");return false}
+      mostrarLogin(leerPartidaPendiente()
+        ?"Tu sesión ha caducado. Inicia sesión con Google y tu partida pendiente se guardará sola, sin perderla."
+        :"Tu sesión ha caducado. Inicia sesión con Google para entrar.");return false}
     $("estado-sesion").textContent="⚠️ "+e.message;return false;
   }
   const lista=$("lista-rivales");lista.innerHTML=rivales.length?"":"<p class='pequeno'>Aún no tienes rivales. Crea el primero arriba.</p>";
@@ -424,6 +597,7 @@ $("crear-rival").onclick=async()=>{
 async function elegirRival(r,aprender=false){
   invalidarBotProgramado();ocultarSelectorCoronacion();
   rivalActivo=r;modoAprender=aprender;recomendacionCache=null;ultimaJugadaBotRival=null;
+  finPartida=null;partidaYaGuardada=false;partidaGuardadaClave="";estadoGuardado("");
   $("zona-partida").hidden=false;
   $("titulo-partida").textContent=aprender
     ?"🎓 Aprender contra "+r.nombre+" (el bot imita a "+r.nombre+")"
@@ -1293,7 +1467,69 @@ function motivosVisibles(mejor){
     ?mejor.motivos.filter(m=>!m.startsWith("ojo: permite jaque mate"))
     :mejor.motivos;
 }
+/* ---------- Fin de partida detectado ----------
+   Causa del fallo: el mate solo se miraba en el turno de Ian dentro
+   del consejo; si Ian (o el bot con sus piezas) daba mate, el turno
+   pasaba al rival y la web seguía como si nada, sin anunciar ni
+   guardar. Ahora se comprueba tras cada jugada, en todos los modos. */
+function materialInsuficiente(){
+  const piezas=[];
+  for(const fila of tablero)for(const p of fila)
+    if(p&&p.pieza!=="rey")piezas.push(p.pieza);
+  return piezas.length===0
+    ||(piezas.length===1&&["alfil","caballo"].includes(piezas[0]));
+}
+function detectarFinPartida(){
+  if(!miColor||!historial.length)return null;
+  if(!movimientosLegales(turno).length){
+    if(enJaque(tablero,turno)){
+      const ganoYo=turno!==miColor;
+      return {resultado:ganoYo?"gane":"perdi",
+        titulo:ganoYo?"🏆 ¡Has ganado! Jaque mate":"😖 Has perdido. Jaque mate",
+        texto:ganoYo
+          ?`Jaque mate a ${rivalActivo?.nombre||"tu rival"}.`
+          :`Jaque mate de ${rivalActivo?.nombre||"tu rival"}.`};
+    }
+    return {resultado:"tablas",titulo:"🤝 Tablas por rey ahogado",
+      texto:"El rey no está en jaque pero no tiene ninguna jugada legal."};
+  }
+  if(materialInsuficiente())
+    return {resultado:"tablas",titulo:"🤝 Tablas",
+      texto:"No queda material suficiente para dar jaque mate."};
+  const claveActual=clavePosicion(tablero,turno);
+  if(posicionesVistas.filter(c=>c===claveActual).length>=3)
+    return {resultado:"tablas",titulo:"🤝 Tablas por triple repetición",
+      texto:"La misma posición se ha repetido tres veces."};
+  return null;
+}
+function anunciarFinPartida(){
+  const banner=$("fin-partida");if(!banner)return;
+  if(!finPartida){banner.hidden=true;banner.textContent="";return}
+  banner.hidden=false;banner.className=finPartida.resultado;
+  banner.textContent=finPartida.titulo+"\n"+finPartida.texto+
+    (modoAprender?" Es entrenamiento: no se guarda como partida real.":"");
+}
+async function comprobarFinPartida(){
+  if(reproduciendo)return false;
+  const fin=detectarFinPartida();
+  if(!fin){finPartida=null;anunciarFinPartida();return false}
+  const clave=claveDePartida(rivalActivo?.id,miColor,fin.resultado,historial);
+  const esNuevo=!finPartida||finPartida.clave!==clave;
+  finPartida={...fin,clave};
+  anunciarFinPartida();
+  if(esNuevo){
+    invalidarBotProgramado();seleccion=null;dibujar();
+    if(!modoAprender)await guardarPartidaActual(fin.resultado);
+    anunciarFinPartida();dibujar();
+  }
+  return true;
+}
 function consejoBot(){
+  if(finPartida)
+    return {texto:finPartida.titulo+". "+finPartida.texto+
+      (modoAprender?" Sal de Aprender o empieza otra partida de entrenamiento."
+        :partidaYaGuardada?" ✅ Partida guardada."
+        :" Guardando la partida…")};
   if(modoAprender){
     if(turno!==miColor)
       return {texto:`🎓 Modo Aprender contra ${rivalActivo.nombre}: el bot está jugando como si fuera ${rivalActivo.nombre} con sus piezas ${turno}, imitando su apertura y sus respuestas habituales.`};
@@ -1322,16 +1558,33 @@ function consejoBot(){
       if(prediccion)texto+=`\n👀 En esta posición, ${rivalActivo.nombre} suele jugar ${prediccion[0]} (${prediccion[1]} vez/veces).`;
       return {texto};
     }
-    return {texto:`Turno de ${rivalActivo.nombre} (${turno}). Primera partida: mueve tú también su pieza aquí cuando la mueva en la partida real.`};
+    let texto=`Turno de ${rivalActivo.nombre} (${turno}). Primera partida: mueve tú también su pieza aquí cuando la mueva en la partida real. En cuanto la muevas, te marcaré la jugada recomendada para ti (verde → amarillo) según cómo vaya jugando y las posibilidades de la posición.`;
+    const prediccion=prediccionRival();
+    if(prediccion)texto+=`\n👀 En esta posición, ${rivalActivo.nombre} suele jugar ${prediccion[0]} (${prediccion[1]} vez/veces).`;
+    return {texto};
   }
   const mejor=mejorMovimientoMio();
   if(!mejor)return{texto:enJaque(tablero,miColor)?"Jaque mate. Guarda el resultado abajo.":"Tablas por rey ahogado."};
-  let texto=avisoPeligroMate(mejor)+(modoBot()
-    ?`🤖 El bot mueve tus piezas contra ${rivalActivo.nombre}: juega ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`
+  // Recomendación desde el principio, también en la primera partida
+  // de registro y en la apertura: según lo que el rival acaba de
+  // jugar en esta partida, lo aprendido de él si hay partidas, y las
+  // posibilidades de la posición (motivos del motor, mate incluido).
+  // Si es rival nuevo no se inventa su estilo: posición + esta partida.
+  const ultimaRival=[...historial].reverse().find(h=>h.quien==="rival");
+  let texto="";
+  if(ultimaRival)texto+=`${rivalActivo.nombre} ha jugado ${ultimaRival.notacion}. `;
+  texto+=avisoPeligroMate(mejor);
+  const pieza=tablero[mejor.m.de[0]][mejor.m.de[1]].pieza;
+  texto+=modoBot()
+    ?`🤖 El bot mueve tus piezas contra ${rivalActivo.nombre}: juega ${mejor.nota} (tu ${pieza} de ${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} a ${mejor.destino}, casilla verde → casilla amarilla marcada)`
+    :`🤖 Te recomiendo ${mejor.nota} (tu ${pieza} de ${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} a ${mejor.destino}, casilla verde → casilla amarilla marcada)`;
+  texto+=" porque "+(motivosVisibles(mejor).length
+    ?motivosVisibles(mejor).join(", ")
     :partidasRival.length
-      ?`🤖 Contra ${rivalActivo.nombre} te recomiendo ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`
-      :`🤖 Primera partida contra ${rivalActivo.nombre}: de momento te recomiendo ${mejor.nota} (${nombreCasilla(mejor.m.de[0],mejor.m.de[1])} → ${mejor.destino})`);
-  if(motivosVisibles(mejor).length)texto+=" porque "+motivosVisibles(mejor).join(", ")+".";
+      ?"es la jugada más segura y con más posibilidades contra cómo juega "+rivalActivo.nombre
+      :"es la jugada más segura y con más posibilidades en esta posición, según lo que "+rivalActivo.nombre+" va jugando en esta partida")+".";
+  if(!modoBot())
+    texto+="\n✍️ Solo es una recomendación: en esta primera partida mueves tú todas las piezas y registras lo que de verdad se jugó; el bot no mueve las tuyas.";
   return {texto,sugerido:mejor.m};
 }
 
@@ -1404,7 +1657,7 @@ function invalidarBotProgramado(){
   generacionBot++;botPensando=false;botProgramado=null;
 }
 function quizasMueveBot(){
-  if(reproduciendo||botPensando||coronacionPendiente||!rivalActivo)return;
+  if(finPartida||reproduciendo||botPensando||coronacionPendiente||!rivalActivo)return;
   const tocaBot=modoAprender?turno!==miColor:(modoBot()&&turno===miColor);
   if(!tocaBot)return;
   if(!movimientosLegales(turno).length)return;
@@ -1495,9 +1748,11 @@ function dibujar(){
     div.className="casilla "+(((f+c)%2===0)?"clara":"oscura");
     if(seleccion&&seleccion[0]===f&&seleccion[1]===c)div.classList.add("seleccionada");
     if(destinos.some(m=>m.a[0]===f&&m.a[1]===c))div.classList.add("destino");
+    // Recomendación marcada igual en todos los modos desde el
+    // principio: origen verde → destino amarillo con flecha.
     if(consejo.sugerido&&consejo.sugerido.a[0]===f&&consejo.sugerido.a[1]===c)
-      div.classList.add(modoAprender?"rec-destino":"sugerida");
-    if(modoAprender&&consejo.sugerido&&consejo.sugerido.de[0]===f&&consejo.sugerido.de[1]===c)
+      div.classList.add("rec-destino");
+    if(consejo.sugerido&&consejo.sugerido.de[0]===f&&consejo.sugerido.de[1]===c)
       div.classList.add("rec-origen");
     const p=tablero[f][c];
     if(p){div.innerHTML=svgPieza(p.pieza,p.color)}
@@ -1524,7 +1779,10 @@ function dibujar(){
     :turno===miColor
     ?(modoBot()?"turno del bot con tus piezas":"tu turno")
     :(modoBot()?"mueve tú las piezas de "+rivalActivo.nombre:"turno de "+rivalActivo.nombre+" (lo mueves tú)");
-  $("turno").textContent=`Mueven las ${turno}: ${quien}.`+(enJaque(tablero,turno)?" ¡Jaque!":"");
+  $("turno").textContent=finPartida
+    ?finPartida.titulo+". "+finPartida.texto
+    :`Mueven las ${turno}: ${quien}.`+(enJaque(tablero,turno)?" ¡Jaque!":"");
+  anunciarFinPartida();
   $("historial").innerHTML=historial.length
     ?historial.map((h,i)=>`${i+1}. ${h.quien==="yo"?"Tú":rivalActivo.nombre}: ${h.notacion}`).join("<br>")
     :"Todavía ninguno.";
@@ -1555,7 +1813,7 @@ function pedirCoronacion(movs){
 }
 $("cancelar-coronacion").onclick=()=>{ocultarSelectorCoronacion();seleccion=null;dibujar()};
 function tocar(f,c){
-  if(!miColor||botPensando||coronacionPendiente)return;
+  if(finPartida||!miColor||botPensando||coronacionPendiente)return;
   if(modoAprender&&turno!==miColor)return; // las piezas del rival las mueve el bot imitando al rival
   if(!modoAprender&&modoBot()&&turno===miColor)return; // tus piezas las mueve el bot; tú solo mueves las del rival
   if(seleccion){
@@ -1586,10 +1844,12 @@ function hacerMovimiento(m){
   turno=turno==="blancas"?"negras":"blancas";seleccion=null;
   posicionesVistas.push(clavePosicion(tablero,turno));
   dibujar();
-  quizasMueveBot();
+  if(!reproduciendo)comprobarFinPartida().then(fin=>{if(!fin)quizasMueveBot()});
 }
 function preguntarColor(){
   invalidarBotProgramado();ocultarSelectorCoronacion();
+  finPartida=null;partidaYaGuardada=false;partidaGuardadaClave="";estadoGuardado("");
+  document.querySelectorAll("[data-resultado]").forEach(b=>b.disabled=false);
   miColor=null;posicionInicial();
   $("pregunta-color").hidden=false;
   $("controles-partida").hidden=true;
@@ -1604,6 +1864,8 @@ function empezarPartida(color){
   $("zona-guardar").hidden=modoAprender;
   $("salir-aprender").hidden=!modoAprender;
   recomendacionCache=null;ultimaJugadaBotRival=null;
+  finPartida=null;partidaYaGuardada=false;partidaGuardadaClave="";estadoGuardado("");
+  document.querySelectorAll("[data-resultado]").forEach(b=>b.disabled=false);
   invalidarBotProgramado();ocultarSelectorCoronacion();
   posicionInicial();dibujar();quizasMueveBot();
 }
@@ -1612,7 +1874,7 @@ $("color-negras").onclick=()=>empezarPartida("negras");
 $("nueva-partida").onclick=preguntarColor;
 $("salir-aprender").onclick=()=>{
   invalidarBotProgramado();ocultarSelectorCoronacion();
-  modoAprender=false;rivalActivo=null;miColor=null;
+  modoAprender=false;rivalActivo=null;miColor=null;finPartida=null;
   $("zona-partida").hidden=true;cargarRivales();
   window.scrollTo({top:0,behavior:"smooth"});
 };
@@ -1625,7 +1887,7 @@ $("deshacer").onclick=()=>{
   let quitar=1;
   if(modoAprender&&historial.length>=2&&historial[historial.length-1].quien==="rival")quitar=2;
   else if(!modoAprender&&modoBot()&&historial.length>=2&&historial[historial.length-1].quien==="yo")quitar=2;
-  recomendacionCache=null;ultimaJugadaBotRival=null;
+  recomendacionCache=null;ultimaJugadaBotRival=null;finPartida=null;
   const movs=historial.slice(0,-quitar);posicionInicial();reproduciendo=true;
   for(const h of movs){
     const de=[8-h.de[1], "abcdefgh".indexOf(h.de[0])], a=[8-h.a[1], "abcdefgh".indexOf(h.a[0])];
@@ -1638,20 +1900,24 @@ $("deshacer").onclick=()=>{
     hacerMovimiento(m);
   }
   reproduciendo=false;
-  dibujar();quizasMueveBot();
+  dibujar();
+  comprobarFinPartida().then(fin=>{if(!fin)quizasMueveBot()});
 };
 document.querySelectorAll("[data-resultado]").forEach(b=>b.onclick=async()=>{
   if(!rivalActivo)return;
   if(modoAprender)return alert("🎓 Esto es entrenamiento: no se guarda como partida real contra "+rivalActivo.nombre+".");
   if(!miColor)return alert("Primero elige si juegas con blancas o con negras.");
   if(!historial.length)return alert("Primero juega la partida moviendo las piezas.");
-  try{
-    await api(`/api/rivales/${rivalActivo.id}/partidas`,{method:"POST",body:JSON.stringify(
-      {mi_color:miColor,resultado:b.dataset.resultado,movimientos:historial})});
-    alert("✅ Partida guardada contra "+rivalActivo.nombre+". El bot aprenderá de ella.");
-    elegirRival(rivalActivo);
-  }catch(e){alert(e.message)}
+  // Rendición/acuerdo a mano, o el resultado detectado: mismo guardado
+  // pendiente que no se pierde si la sesión caducó.
+  const ok=await guardarPartidaActual(b.dataset.resultado);
+  if(ok)dibujar();
 });
+$("reintentar-guardado").onclick=async()=>{
+  const pendiente=leerPartidaPendiente();
+  if(!pendiente){estadoGuardado("✅ No hay ninguna partida pendiente.");return}
+  if(await guardarPendiente(pendiente))dibujar();
+};
 
 posicionInicial();
 iniciarGoogle();
