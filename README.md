@@ -19,11 +19,15 @@ Web para ganar a tus rivales de ajedrez aprendiendo de cómo juegan:
 4. Al terminar por jaque mate o tablas, la web se da cuenta sola en
    cualquier modo, anuncia «¡Has ganado!» / «Has perdido» / tablas y
    guarda la partida en ese rival sin que marques el resultado a mano
-   (los botones quedan para rendiciones o acuerdos). Si la sesión de
-   Google caduca justo al guardar, la partida queda pendiente en el
-   navegador, se intenta renovar la sesión en silencio y, si hay que
-   iniciar sesión a mano, se guarda sola al volver, una sola vez
-   (clave de cliente idempotente en el servidor, sin duplicados).
+   (los botones quedan para rendiciones o acuerdos). La sesión no
+   caduca a la hora: tras entrar con Google una vez en cada
+   dispositivo, la web crea su propia sesión firmada de **90 días**
+   (cookie httpOnly) que se renueva al usarla, así que entrando de vez
+   en cuando no te pedirá iniciar sesión ni en mitad de una partida ni
+   al guardar. Y si alguna vez caducara justo al guardar, la partida
+   queda pendiente en el navegador y se guarda sola al volver a
+   iniciar sesión, una sola vez (clave de cliente idempotente en el
+   servidor, sin duplicados).
 5. **En las siguientes partidas** (aunque recargues la página, porque el
    modo sale de las partidas guardadas en tu cuenta) tú mueves solo las
    piezas de tu rival, tal como las juega él en la partida real, y **el
@@ -120,6 +124,18 @@ usarlos desde el móvil y el ordenador:
    (Solo en local, en localhost sin `GOOGLE_CLIENT_ID`, hay modo de un
    usuario para probarlo con `python3 app.py`.)
    Cada rival y partida queda ligado a tu cuenta.
+4. El token de Google dura ~1 hora y no se puede alargar, así que tras
+   verificarlo la primera vez el servidor crea una **sesión propia
+   larga**: cookie httpOnly firmada de 90 días, renovable al abrir/usar
+   la web (renovación deslizante). En la práctica no caduca mientras
+   entres al menos una vez cada 90 días; solo volverá a pedir Google
+   si pasan 90 días sin entrar, borras las cookies, cambias de
+   dispositivo/navegador o pulsas «Cerrar sesión» (que borra la cookie
+   de verdad). El secreto de firma vive solo en el servidor: variable
+   `AJEDREZ_SESSION_SECRET` en Vercel (si falta, se deriva del token
+   secreto de Blob); nunca va en el repo ni en el navegador. Quien ya
+   tenía un token antiguo guardado y aún válido se migra solo a la
+   sesión larga al abrir la web, sin perder rivales ni partidas.
 
 ## Publicarla en Vercel
 

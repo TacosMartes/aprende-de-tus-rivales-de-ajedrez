@@ -16,17 +16,21 @@ recargar.
 
 Inicio de sesión con Google obligatorio en la web publicada: al entrar
 sale primero la ventana de iniciar sesión y sin sesión no se puede hacer
-nada. Con GOOGLE_CLIENT_ID configurada, la API rechaza (401) cualquier
-petición sin token válido y los rivales/partidas quedan ligados a tu
-cuenta de Google. Solo en local (python3 app.py en localhost sin esa
-variable) hay modo de un usuario para poder probarlo.
+nada. El token de Google dura ~1 hora, así que tras verificarlo una vez
+la web crea su propia sesión larga firmada (cookie httpOnly de 90 días,
+renovable al usarla): en la práctica no caduca mientras entres de vez en
+cuando y nunca te pide iniciar sesión en mitad de una partida. Con
+GOOGLE_CLIENT_ID configurada, la API rechaza (401) cualquier petición
+sin sesión válida y los rivales/partidas quedan ligados a tu cuenta de
+Google. Solo en local (python3 app.py en localhost sin esa variable)
+hay modo de un usuario para poder probarlo.
 """
-import hashlib, json, os, sqlite3, time, urllib.request
+import base64, hashlib, hmac, json, os, secrets, sqlite3, time, urllib.request
 from collections import Counter
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import urlparse, urlencode
+from urllib.parse import urlparse, urlencode, unquote
 
 BASE = Path(__file__).parent
 DB = Path(os.environ.get("AJEDREZ_DB", BASE / "ajedrez.db"))
@@ -38,6 +42,26 @@ BLOB_RUTA = "ajedrez/datos.json"
 # El almacén de este proyecto es privado; si algún día se conecta uno
 # público, se puede cambiar con AJEDREZ_BLOB_ACCESS=public.
 BLOB_ACCESS = os.environ.get("AJEDREZ_BLOB_ACCESS", "private").strip() or "private"
+
+# Sesión propia larga: el token de Google caduca a la hora, así que tras
+# verificarlo una vez se firma una cookie httpOnly de 90 días que se
+# renueva al usar la web. El secreto vive solo en el servidor (variable
+# de entorno en Vercel; como respaldo se deriva del token de Blob, que
+# también es secreto del servidor, nunca del repo ni del navegador).
+SESION_DIAS = 90
+SESION_COOKIE = "ajedrez_sesion"
+_SECRETO_EFIMERO = secrets.token_bytes(32)
+
+
+def _secreto_sesion():
+    secreto = (os.environ.get("AJEDREZ_SESSION_SECRET")
+               or os.environ.get("SESSION_SECRET") or "").strip()
+    if secreto:
+        return secreto.encode()
+    blob = os.environ.get("BLOB_READ_WRITE_TOKEN", "").strip()
+    if blob:
+        return hashlib.sha256(("ajedrez-sesion:" + blob).encode()).digest()
+    return _SECRETO_EFIMERO
 
 
 def _blob():
@@ -169,11 +193,73 @@ def usuario_google(cabeceras):
     return {"sub": datos["sub"], "nombre": datos.get("name", ""), "foto": datos.get("picture", "")}
 
 
-def propietario(cabeceras):
-    """Devuelve (clave_cuenta, usuario, error). En local sin Google, 'local'."""
-    usuario = usuario_google(cabeceras)
-    if usuario is None:
+def _b64url(datos):
+    return base64.urlsafe_b64encode(datos).decode().rstrip("=")
+
+
+def _des_b64url(texto):
+    return base64.urlsafe_b64decode(texto + "=" * (-len(texto) % 4))
+
+
+def crear_token_sesion(clave, usuario):
+    ahora = int(time.time())
+    carga = {"v": 1, "clave": clave,
+             "nombre": (usuario or {}).get("nombre", ""),
+             "foto": (usuario or {}).get("foto", ""),
+             "iat": ahora, "exp": ahora + SESION_DIAS * 86400,
+             "jti": secrets.token_hex(16)}
+    cuerpo = _b64url(json.dumps(carga, ensure_ascii=False,
+                                separators=(",", ":")).encode())
+    firma = hmac.new(_secreto_sesion(), cuerpo.encode(),
+                     hashlib.sha256).digest()
+    return cuerpo + "." + _b64url(firma), carga
+
+
+def verificar_token_sesion(token):
+    """Carga de la sesión si la firma es válida y no ha caducado."""
+    try:
+        cuerpo, firma = token.split(".", 1)
+        esperada = hmac.new(_secreto_sesion(), cuerpo.encode(),
+                            hashlib.sha256).digest()
+        if not hmac.compare_digest(_des_b64url(firma), esperada):
+            return None
+        carga = json.loads(_des_b64url(cuerpo).decode())
+    except Exception:
+        return None
+    if carga.get("v") != 1 or not carga.get("clave"):
+        return None
+    try:
+        if int(carga.get("exp", 0)) <= time.time():
+            return None
+    except (TypeError, ValueError):
+        return None
+    return carga
+
+
+def sesion_de_cookie(cabeceras):
+    for parte in (cabeceras.get("Cookie", "") or "").split(";"):
+        nombre, _, valor = parte.strip().partition("=")
+        if nombre == SESION_COOKIE and valor:
+            return verificar_token_sesion(unquote(valor))
+    return None
+
+
+def propietario(cabeceras, manejador=None):
+    """Devuelve (clave_cuenta, usuario, error). En local sin Google, 'local'.
+
+    Primero la sesión larga propia (cookie firmada); el token de Google
+    de 1 hora solo hace falta la primera vez o como migración de una
+    sesión antigua guardada en el navegador.
+    """
+    if not GOOGLE_CLIENT_ID:
         return "local", None, None
+    carga = sesion_de_cookie(cabeceras)
+    if carga:
+        if manejador is not None:
+            manejador._carga_sesion = carga
+        return carga["clave"], {"nombre": carga.get("nombre", ""),
+                                "foto": carga.get("foto", "")}, None
+    usuario = usuario_google(cabeceras)
     if usuario is False:
         return None, None, "inicia sesión con Google"
     return _clave_cuenta(usuario["sub"]), usuario, None
@@ -259,11 +345,59 @@ def estadisticas(partidas, mi_color_defecto="blancas"):
 
 
 class H(BaseHTTPRequestHandler):
+    _carga_sesion = None
+    _cookie_sesion = None
+
+    def _es_https(self):
+        proto = (self.headers.get("X-Forwarded-Proto", "") or "").split(",")[0].strip()
+        if proto:
+            return proto == "https"
+        host = (self.headers.get("Host", "") or "").split(":")[0]
+        return host not in ("localhost", "127.0.0.1", "")
+
+    def _poner_cookie_sesion(self, clave, usuario):
+        token, carga = crear_token_sesion(clave, usuario)
+        partes = [f"{SESION_COOKIE}={token}", "Path=/", "HttpOnly",
+                  "SameSite=Lax", f"Max-Age={SESION_DIAS * 86400}"]
+        if self._es_https():
+            partes.append("Secure")
+        self._cookie_sesion = "; ".join(partes)
+        self._carga_sesion = carga
+        return carga
+
+    def _borrar_cookie_sesion(self):
+        partes = [f"{SESION_COOKIE}=", "Path=/", "HttpOnly",
+                  "SameSite=Lax", "Max-Age=0"]
+        if self._es_https():
+            partes.append("Secure")
+        self._cookie_sesion = "; ".join(partes)
+        self._carga_sesion = None
+
+    def _renovar_sesion_si_toca(self):
+        """Renovación deslizante: si quedan menos de 60 días, otros 90."""
+        carga = getattr(self, "_carga_sesion", None)
+        if carga and not self._cookie_sesion:
+            if int(carga.get("exp", 0)) - time.time() < 60 * 86400:
+                self._poner_cookie_sesion(
+                    carga["clave"],
+                    {"nombre": carga.get("nombre", ""),
+                     "foto": carga.get("foto", "")})
+
+    def _origen_valido(self):
+        """Con cookie, un POST de otra web no debe poder guardar/borrar."""
+        origen = self.headers.get("Origin", "")
+        if not origen:
+            return True
+        return urlparse(origen).netloc == self.headers.get("Host", "")
+
     def _json(self, obj, code=200):
+        self._renovar_sesion_si_toca()
         b = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(b)))
+        if self._cookie_sesion:
+            self.send_header("Set-Cookie", self._cookie_sesion)
         self.end_headers()
         self.wfile.write(b)
 
@@ -290,7 +424,20 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path == "/api/config":
             return self._json({"google_client_id": GOOGLE_CLIENT_ID or None,
+                               "sesion_dias": SESION_DIAS,
                                "almacenamiento": "blob" if BLOB_ACTIVO else "sqlite"})
+        if u.path == "/api/sesion":
+            if not GOOGLE_CLIENT_ID:
+                return self._json({"sesion": True, "local": True})
+            clave, usuario, error = propietario(self.headers, self)
+            if error:
+                return self._json({"sesion": False, "error": error}, 401)
+            # Al abrir la web se renueva: otros 90 días desde hoy, así
+            # entrando de vez en cuando la sesión no caduca en la práctica.
+            carga = self._poner_cookie_sesion(clave, usuario)
+            return self._json({"sesion": True, "nombre": usuario.get("nombre", ""),
+                               "sesion_dias": SESION_DIAS,
+                               "caduca": carga["exp"]})
         if u.path in ("/", "/index.html"):
             f = BASE / "index.html"
             if not f.exists():
@@ -302,7 +449,7 @@ class H(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b)
             return
-        clave, _usuario, error = propietario(self.headers)
+        clave, _usuario, error = propietario(self.headers, self)
         if error:
             return self._json({"error": error}, 401)
         partes = [p for p in u.path.split("/") if p]
@@ -328,7 +475,29 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
-        clave, usuario, error = propietario(self.headers)
+        if u.path == "/api/sesion/cerrar":
+            self._borrar_cookie_sesion()
+            return self._json({"ok": True, "sesion": False})
+        if u.path == "/api/sesion":
+            if not GOOGLE_CLIENT_ID:
+                return self._json({"sesion": True, "local": True})
+            datos_post = self._cuerpo()
+            credencial = str(datos_post.get("credential", "") or "")
+            cabeceras = self.headers
+            if credencial:
+                cabeceras = {"Authorization": "Bearer " + credencial}
+            usuario = usuario_google(cabeceras)
+            if not usuario:
+                return self._json({"sesion": False,
+                                   "error": "inicia sesión con Google"}, 401)
+            clave = _clave_cuenta(usuario["sub"])
+            carga = self._poner_cookie_sesion(clave, usuario)
+            return self._json({"sesion": True, "nombre": usuario.get("nombre", ""),
+                               "sesion_dias": SESION_DIAS,
+                               "caduca": carga["exp"]})
+        if sesion_de_cookie(self.headers) and not self._origen_valido():
+            return self._json({"error": "origen no válido"}, 403)
+        clave, usuario, error = propietario(self.headers, self)
         if error:
             return self._json({"error": error}, 401)
         datos_post = self._cuerpo()
@@ -379,7 +548,9 @@ class H(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         u = urlparse(self.path)
-        clave, _usuario, error = propietario(self.headers)
+        if sesion_de_cookie(self.headers) and not self._origen_valido():
+            return self._json({"error": "origen no válido"}, 403)
+        clave, _usuario, error = propietario(self.headers, self)
         if error:
             return self._json({"error": error}, 401)
         partes = [p for p in u.path.split("/") if p]

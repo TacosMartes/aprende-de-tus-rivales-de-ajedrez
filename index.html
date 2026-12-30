@@ -144,7 +144,10 @@
     <h1>♟️ Aprende de tus rivales en ajedrez</h1>
     <p>Para entrar tienes que iniciar sesión con Google sí o sí.
        Sin sesión no puedes usar la web: tus rivales y partidas quedan
-       guardados en tu cuenta, en cualquier dispositivo.</p>
+       guardados en tu cuenta, en cualquier dispositivo. Solo tendrás
+       que hacerlo la primera vez en cada dispositivo: después la web
+       te mantiene la sesión 90 días y la renueva al usarla, así que
+       no caduca a la hora ni te interrumpe en mitad de una partida.</p>
     <div id="zona-google"></div>
     <p class="pequeno" id="estado-login">Cargando el inicio de sesión…</p>
     <p class="pequeno"><a href="/privacidad.html" style="color:#8fb0ff">Política de privacidad</a> ·
@@ -160,7 +163,7 @@
       <li>Pon a qué rival te estás enfrentando: solo su nombre. La mini IA irá aprendiendo sobre esa persona con las partidas que guardes.</li>
       <li>Elige contra qué rival vas a jugar. Al empezar la partida te preguntará <b>¿juegas con blancas o con negras?</b> y no empieza hasta que elijas tu color.</li>
       <li><b>Primera partida contra ese rival:</b> mueve aquí <b>todas</b> las piezas, las tuyas y las de tu rival, registrando la partida real. El bot sabe qué pieza mueve cada uno. Desde el principio te recomienda jugadas según cómo va jugando el rival y las posibilidades de la posición, marcadas en verde → amarillo y actualizadas tras cada jugada suya; es solo una guía, tú registras lo que de verdad se jugó.</li>
-      <li>Al terminar por jaque mate o tablas, la web se da cuenta sola, anuncia el resultado y guarda la partida en ese rival, en tu cuenta. Si tu sesión de Google caduca justo al guardar, la partida queda pendiente en este navegador y se guarda sola al volver a iniciar sesión, sin duplicarla. Los botones de resultado quedan para rendiciones o acuerdos.</li>
+      <li>Al terminar por jaque mate o tablas, la web se da cuenta sola, anuncia el resultado y guarda la partida en ese rival, en tu cuenta. Tu sesión se mantiene 90 días y se renueva al usar la web, así que no caduca a la hora; y si alguna vez caducara justo al guardar, la partida queda pendiente en este navegador y se guarda sola al volver a iniciar sesión, sin duplicarla. Los botones de resultado quedan para rendiciones o acuerdos.</li>
       <li><b>En las siguientes partidas</b> (aunque recargues la página): tú mueves solo las piezas de tu rival, tal como las mueve él en la partida real, y el bot mueve automáticamente tus piezas buscando la mejor jugada para vencerle, aprendiendo de las partidas guardadas contra él.</li>
       <li><b>🎓 Modo Aprender:</b> pulsa «Aprender» en un rival y entrena contra él sin partida real: el bot juega como si fuera ese rival (imita su apertura y sus respuestas habituales) y tú mueves tus piezas. En tu turno te marca en el tablero la jugada recomendada (casilla verde → casilla amarilla) y te explica por qué; puedes seguirla o mover otra cosa. El entrenamiento no se guarda como partida del rival.</li>
       <li>El bot aprende la <b>apertura/entrada principal</b> de cada rival (con blancas y con negras): la verás en su ficha y al empezar la partida, se actualiza sola con cada partida que guardes, y el bot la anticipa preparando la respuesta que mejor te ha ido contra ella.</li>
@@ -236,7 +239,9 @@
 "use strict";
 const PIEZAS={rey:"♚",dama:"♛",torre:"♜",alfil:"♝",caballo:"♞",peon:"♟"};
 const VALOR={peon:1,caballo:3,alfil:3,torre:5,dama:9,rey:100};
-let tokenGoogle=localStorage.getItem("ajedrez-token")||"";
+let tokenGoogle=localStorage.getItem("ajedrez-token")||""; // solo migración antigua
+let sesionActiva=false; // sesión larga propia (cookie httpOnly de 90 días)
+let cfgGoogle=null,googlePreparado=false;
 let rivales=[],rivalActivo=null,partidasRival=[];
 let tablero=[],turno="blancas",seleccion=null,historial=[],enroque={},alPaso=null;
 let posicionesVistas=[]; // posiciones de esta partida, para no entrar en bucle repitiendo
@@ -247,7 +252,7 @@ let recomendacionCache=null,ultimaJugadaBotRival=null;
 let coronacionPendiente=null; // jugadas de coronación esperando que Ian elija pieza
 let finPartida=null; // {resultado,titulo,texto,clave} al detectar mate/tablas
 let guardandoPartida=false,partidaGuardadaClave="",partidaYaGuardada=false;
-let esperasSesion=[]; // promesas esperando un token nuevo de Google
+let esperasSesion=[]; // promesas esperando a recuperar la sesión
 
 /* ---------- Detección de dispositivo ----------
    Móvil/tablet frente a ordenador por pantalla táctil + tamaño,
@@ -290,22 +295,47 @@ const modoBot=()=>partidasRival.length>=1;
 function cabeceras(){return tokenGoogle?{"Authorization":"Bearer "+tokenGoogle,"Content-Type":"application/json"}
   :{"Content-Type":"application/json"}}
 async function api(ruta,opciones={}){
-  const r=await fetch(ruta,{...opciones,headers:cabeceras()});
+  const r=await fetch(ruta,{...opciones,credentials:"same-origin",
+    headers:{...cabeceras(),...(opciones.headers||{})}});
   const datos=await r.json().catch(()=>({}));
   if(!r.ok){const e=new Error(datos.error||("Error "+r.status));e.status=r.status;throw e}
   return datos;
 }
 const $=id=>document.getElementById(id);
+// Sesión larga propia: la cookie httpOnly la pone el servidor tras
+// verificar Google una vez; aquí solo se comprueba/renueva.
+async function comprobarSesion(){
+  try{
+    const datos=await api("/api/sesion");
+    if(datos.sesion&&!datos.local){
+      sesionActiva=true;
+      tokenGoogle="";localStorage.removeItem("ajedrez-token");
+      return true;
+    }
+  }catch(e){/* sin sesión larga: tocará Google */}
+  sesionActiva=false;
+  return false;
+}
+async function crearSesionLarga(credencial){
+  const datos=await api("/api/sesion",{method:"POST",
+    body:JSON.stringify({credential:credencial})});
+  if(!datos.sesion)throw new Error(datos.error||"No se pudo crear la sesión");
+  sesionActiva=true;
+  tokenGoogle="";localStorage.removeItem("ajedrez-token");
+  return datos;
+}
 const nombreCasilla=(f,c)=>"abcdefgh"[c]+(8-f);
 
-/* ---------- Guardado que no se pierde si caduca la sesión ----------
-   Causa del fallo: el token de Google dura ~1 hora y se guardaba en
-   localStorage sin renovar; al pulsar «Gané» con el token caducado la
-   API devolvía 401 («inicia sesión con Google») y la partida no se
-   guardaba en ningún sitio. Ahora la partida se escribe ANTES en este
-   navegador como pendiente (con una clave única que el servidor usa
-   para no duplicarla), se intenta renovar la sesión en silencio y, si
-   hay que iniciar sesión a mano, al volver se guarda sola. */
+/* ---------- Sesión larga y guardado que no se pierde ----------
+   El token de Google dura ~1 hora: antes se guardaba en localStorage
+   y al caducar la API devolvía 401 («inicia sesión con Google») en
+   mitad de la partida o al guardar. Ahora, tras entrar con Google una
+   vez, el servidor crea una sesión propia firmada en cookie httpOnly
+   de 90 días que se renueva al usar la web: en la práctica no caduca
+   mientras entres de vez en cuando. Como red de seguridad, la partida
+   se escribe ANTES en este navegador como pendiente (clave única que
+   el servidor usa para no duplicarla) y se guarda sola al recuperar
+   la sesión. */
 const CLAVE_PENDIENTE="ajedrez-partida-pendiente";
 function claveDePartida(rivalId,color,resultado,movimientos){
   return [rivalId,color,resultado,
@@ -320,19 +350,21 @@ function estadoGuardado(texto,mostrarReintento=false){
   const boton=$("reintentar-guardado");if(boton)boton.hidden=!mostrarReintento;
 }
 function tokenCaducaPronto(){
-  if(!tokenGoogle)return false;
+  if(sesionActiva||!tokenGoogle)return false;
   try{
     const datos=JSON.parse(atob(tokenGoogle.split(".")[1]
       .replace(/-/g,"+").replace(/_/g,"/")));
     return !datos.exp||datos.exp*1000<Date.now()+5*60*1000;
   }catch(e){return true}
 }
-// Renovación silenciosa con One Tap de Google: si el navegador tiene la
-// sesión de Google viva, devuelve un token nuevo sin que Ian haga nada.
-// Si no puede, se resuelve false y se le pide iniciar sesión a mano,
-// pero la partida pendiente ya está guardada en el navegador.
-function renovarSesionSilenciosa(esperaMs=3500){
-  if(!window.google?.accounts?.id)return Promise.resolve(false);
+// Primero la sesión larga: si la cookie sigue viva, no hay nada que
+// renovar. Solo si se perdió (90 días sin entrar, cookies borradas…)
+// se intenta One Tap de Google en silencio; si no puede, se resuelve
+// false y se le pide iniciar sesión a mano, pero la partida pendiente
+// ya está guardada en el navegador.
+async function renovarSesionSilenciosa(esperaMs=3500){
+  if(await comprobarSesion())return true;
+  if(!window.google?.accounts?.id)return false;
   return new Promise(resolve=>{
     let hecho=false;
     const terminar=ok=>{if(!hecho){hecho=true;resolve(ok)}};
@@ -381,7 +413,8 @@ async function guardarPendiente(pendiente,{pedirLoginSiFalta=true}={}){
           clave_cliente:pendiente.clave})});
     }catch(e){
       if(e.status!==401)throw e;
-      // Sesión caducada: renovar en silencio y reintentar una vez.
+      // Sesión perdida: recuperarla en silencio y reintentar una vez.
+      sesionActiva=false;
       tokenGoogle="";localStorage.removeItem("ajedrez-token");
       if(!await renovarSesionSilenciosa())throw e;
       respuesta=await api(`/api/rivales/${pendiente.rival_id}/partidas`,
@@ -399,7 +432,7 @@ async function guardarPendiente(pendiente,{pedirLoginSiFalta=true}={}){
     return true;
   }catch(e){
     if(e.status===401){
-      estadoGuardado("⚠️ Tu sesión de Google ha caducado, pero la partida "+
+      estadoGuardado("⚠️ Tu sesión ha caducado, pero la partida "+
         "NO se ha perdido: queda guardada en este navegador y se guardará "+
         "sola en cuanto vuelvas a iniciar sesión.",true);
       if(pedirLoginSiFalta)mostrarLogin(
@@ -489,28 +522,62 @@ function textoAperturasRival(r){
     {colorRival:c,...r.aperturas[c]},r.nombre)).join(" ");
 }
 
-/* ---------- Inicio de sesión con Google (obligatorio) ---------- */
+/* ---------- Inicio de sesión con Google (obligatorio la 1ª vez) ---------- */
 const esLocal=["localhost","127.0.0.1",""].includes(location.hostname);
+const MENSAJE_SESION="✅ Sesión iniciada: tus rivales quedan guardados en tu cuenta, "+
+  "en cualquier dispositivo. La sesión dura 90 días y se renueva al usar la web, "+
+  "así que no caduca a la hora ni te interrumpirá en mitad de una partida.";
 function mostrarLogin(mensaje){
   $("app").hidden=true;$("pantalla-login").hidden=false;
   if(mensaje) $("estado-login").textContent=mensaje;
+  prepararBotonGoogle();
 }
 async function entrarApp(mensaje){
   $("pantalla-login").hidden=true;$("app").hidden=false;
   $("estado-sesion").textContent=mensaje;
-  $("cerrar-sesion").hidden=!tokenGoogle;
+  $("cerrar-sesion").hidden=!(sesionActiva||tokenGoogle);
   await cargarRivales();
   // Si una partida quedó pendiente por sesión caducada, se guarda sola
   // al volver a entrar; el tablero y la partida en curso no se borran.
   await guardarPartidaPendienteSiHay();
   if(miColor&&rivalActivo)dibujar();
 }
+function prepararBotonGoogle(){
+  if(googlePreparado||!cfgGoogle?.google_client_id)return;
+  const esperar=setInterval(()=>{
+    if(!window.google?.accounts?.id) return;
+    clearInterval(esperar);
+    if(googlePreparado)return;
+    googlePreparado=true;
+    google.accounts.id.initialize({client_id:cfgGoogle.google_client_id,
+      auto_select:true,cancel_on_tap_outside:false,callback:async res=>{
+      try{
+        // Google solo verifica la primera vez: el servidor crea la
+        // sesión larga de 90 días y el token de 1 hora se descarta.
+        await crearSesionLarga(res.credential);
+      }catch(e){
+        // Respaldo: si el servidor no pudiera crearla, se usa el token
+        // de Google como antes para no dejar a Ian fuera.
+        tokenGoogle=res.credential;
+        localStorage.setItem("ajedrez-token",tokenGoogle);
+      }
+      const esperas=esperasSesion;esperasSesion=[];
+      esperas.forEach(fn=>fn());
+      // Recuperación silenciosa en mitad de una partida: no recargar
+      // la app ni borrar el tablero; quien esperaba sigue solo.
+      if(esperas.length&&!$("app").hidden){
+        $("cerrar-sesion").hidden=false;return;
+      }
+      await entrarApp(MENSAJE_SESION);
+    }});
+    google.accounts.id.renderButton($("zona-google"),{theme:"filled_blue",size:"large",text:"signin_with"});
+  },200);
+}
 async function iniciarGoogle(){
-  mostrarLogin("Cargando el inicio de sesión…");
-  let cfg;
-  try{cfg=await api("/api/config")}
+  mostrarLogin("Comprobando tu sesión…");
+  try{cfgGoogle=await api("/api/config")}
   catch(e){mostrarLogin("⚠️ No se pudo cargar la configuración. Recarga la página.");return}
-  if(!cfg.google_client_id){
+  if(!cfgGoogle.google_client_id){
     if(esLocal){
       // Solo en tu ordenador (python3 app.py sin GOOGLE_CLIENT_ID):
       // modo local de un usuario para poder probarlo.
@@ -520,35 +587,28 @@ async function iniciarGoogle(){
     }
     return;
   }
-  const esperar=setInterval(()=>{
-    if(!window.google?.accounts?.id) return;
-    clearInterval(esperar);
-    google.accounts.id.initialize({client_id:cfg.google_client_id,
-      auto_select:true,cancel_on_tap_outside:false,callback:async res=>{
-      tokenGoogle=res.credential;localStorage.setItem("ajedrez-token",tokenGoogle);
-      const esperas=esperasSesion;esperasSesion=[];
-      esperas.forEach(fn=>fn());
-      // Renovación silenciosa en mitad de una partida: no recargar la
-      // app ni borrar el tablero; quien esperaba el token sigue solo.
-      if(esperas.length&&!$("app").hidden){
-        $("cerrar-sesion").hidden=false;return;
-      }
-      await entrarApp("✅ Sesión iniciada con Google: tus rivales quedan guardados en tu cuenta, en cualquier dispositivo.");
-    }});
-    google.accounts.id.renderButton($("zona-google"),{theme:"filled_blue",size:"large",text:"signin_with"});
-    if(tokenGoogle){
-      // Sesión guardada: se comprueba contra la API antes de entrar.
-      mostrarLogin("Comprobando tu sesión de Google…");
-      cargarRivales().then(ok=>{
-        if(ok) entrarApp("✅ Sesión iniciada con Google: tus rivales quedan guardados en tu cuenta, en cualquier dispositivo.");
-        else mostrarLogin("Tu sesión ha caducado. Inicia sesión con Google para entrar.");
-      });
-    }else{
-      mostrarLogin("Inicia sesión con Google para entrar.");
-    }
-  },200);
+  // Sesión larga viva: entrar directamente, sin pasar por Google.
+  // Al comprobarla, el servidor la renueva otros 90 días.
+  if(await comprobarSesion()){
+    await entrarApp(MENSAJE_SESION);
+    return;
+  }
+  // Migración: token antiguo guardado y aún válido -> sesión larga.
+  if(tokenGoogle&&!tokenCaducaPronto()){
+    try{
+      await crearSesionLarga(tokenGoogle);
+      await entrarApp(MENSAJE_SESION);
+      return;
+    }catch(e){/* caducado: a iniciar sesión con Google */}
+  }
+  tokenGoogle="";localStorage.removeItem("ajedrez-token");
+  mostrarLogin(leerPartidaPendiente()
+    ?"Inicia sesión con Google y tu partida pendiente se guardará sola, sin perderla. Después la sesión se mantendrá 90 días renovándose al usar la web."
+    :"Inicia sesión con Google para entrar. Solo la primera vez en este dispositivo: después la sesión se mantiene 90 días y se renueva al usar la web.");
 }
-$("cerrar-sesion").onclick=()=>{
+$("cerrar-sesion").onclick=async()=>{
+  try{await api("/api/sesion/cerrar",{method:"POST",body:"{}"})}catch(e){}
+  sesionActiva=false;
   tokenGoogle="";localStorage.removeItem("ajedrez-token");
   if(window.google?.accounts?.id) google.accounts.id.disableAutoSelect();
   mostrarLogin("Sesión cerrada. Inicia sesión con Google para entrar.");
@@ -559,7 +619,8 @@ async function cargarRivales(){
   try{rivales=await api("/api/rivales")}
   catch(e){
     rivales=[];
-    if(e.status===401){tokenGoogle="";localStorage.removeItem("ajedrez-token");
+    if(e.status===401){sesionActiva=false;
+      tokenGoogle="";localStorage.removeItem("ajedrez-token");
       mostrarLogin(leerPartidaPendiente()
         ?"Tu sesión ha caducado. Inicia sesión con Google y tu partida pendiente se guardará sola, sin perderla."
         :"Tu sesión ha caducado. Inicia sesión con Google para entrar.");return false}
